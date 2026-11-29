@@ -35,6 +35,36 @@ async function ed25519Verify(pubB64, sigB64, messageBytes) {
 
 const sameCanonical = (a, b) => canonicalize(a) === canonicalize(b);
 
+// ── Two number forms of a verdict payload (2026-11-28) ──────────────────────
+// Verdict receipts signed before 2026-11-28 carry floats (conduct.trust_score
+// 0.8). Since then the issuer (tunnelmind-data-api api/utils/receipt-numbers.js)
+// refuses any number that is not a JS-safe integer and signs a decimal as its
+// String(n) spelling ("0.8"), so the receipt passes this package's own number
+// rule. A payload holding any non-integer is the old form; otherwise it is read
+// as the new form (a payload with integers only is the same in both). The forms
+// are never mixed: a new-form payload is re-derived from decoded inputs and
+// compared encoded.
+const hasNonInteger = (v) => (typeof v === 'number' ? !Number.isSafeInteger(v)
+  : v !== null && typeof v === 'object' && Object.values(v).some(hasNonInteger));
+// The issuer's encoder: a finite non-integer becomes String(n); the rest is copied.
+const encodeNumbers = (v) => {
+  if (typeof v === 'number') return Number.isSafeInteger(v) || !Number.isFinite(v) ? v : String(v);
+  if (Array.isArray(v)) return v.map(encodeNumbers);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).map((k) => [k, encodeNumbers(v[k])]));
+  return v;
+};
+// Only the exact String(n) spelling decodes, so "0.80", " 0.8" or "8e-1" stay
+// strings and fail re-derivation instead of being silently normalised.
+const decimalToNumber = (v) => {
+  if (typeof v !== 'string') return v;
+  const n = Number(v);
+  return v !== '' && Number.isFinite(n) && String(n) === v ? n : v;
+};
+// reconcile() reads two numbers from the conduct side; decode just those.
+const decodeConduct = (c) => (c && typeof c === 'object'
+  ? { ...c, trust_score: decimalToNumber(c.trust_score), confidence: decimalToNumber(c.confidence) }
+  : c);
+
 // Pinned witness keys: base64 raw keys or { key_id, public_key } entries.
 const normWitness = (list) => (Array.isArray(list) ? list : [])
   .map((k) => (typeof k === 'string' ? { public_key: k } : k))
@@ -74,9 +104,14 @@ export async function verifyReceipt(receipt, { keys = PINNED_KEY_BUNDLE, logKey,
   //    self_verification is stripped first: it is not part of the signed
   //    envelope. payload_hash is check 2's: the package reports it as the
   //    only errors that start with "payload", so those are filtered out here.
+  //    The number rule is waived only for an old-form receipt (floats in the
+  //    payload, signed before 2026-11-28); a new-form one gets the package's
+  //    full JS-safe-integer check, envelope included.
   const sig = receipt.signature;
   const { self_verification: _sv, ...envelope } = receipt;
-  const env = await verifyEnvelope(envelope, { keys, requireInclusion: false, unsafeSkipRevocations: true, unsafeSkipStrengthCeiling: true, unsafeAllowNonIntegers: true });
+  let legacy = false;
+  try { legacy = hasNonInteger(receipt.payload); } catch { /* unreadable payload: checks 2 and 5 report it */ }
+  const env = await verifyEnvelope(envelope, { keys, requireInclusion: false, unsafeSkipRevocations: true, unsafeSkipStrengthCeiling: true, unsafeAllowNonIntegers: legacy });
   const sigErrors = env.errors.filter((e) => !e.startsWith('payload'));
   add('receipt_signature', sigErrors.length === 0, sigErrors.length ? sigErrors.join('; ') : `key_id=${sig.key_id}`);
 
@@ -167,14 +202,15 @@ export async function verifyReceipt(receipt, { keys = PINNED_KEY_BUNDLE, logKey,
       best_verified_tier: payload.claim.best_verified_tier,
       key_control_proven: payload.claim.key_control_proven,
     };
-    const conduct = payload.conduct && payload.conduct.available !== false ? payload.conduct : null;
+    const conductRaw = payload.conduct && payload.conduct.available !== false ? payload.conduct : null;
     // reconcile() iterates claim.roots and canonicalize() refuses a lone
     // surrogate: a payload shaped to throw is a failed check, not a crash.
     let okRd = false;
     let rdDetail;
     try {
+      const conduct = legacy ? conductRaw : decodeConduct(conductRaw);
       const rederived = reconcile(claimSide, conduct);
-      okRd = sameCanonical(rederived, payload.reconciliation);
+      okRd = sameCanonical(legacy ? rederived : encodeNumbers(rederived), payload.reconciliation);
       rdDetail = okRd ? `verdict.tier=${rederived.verdict.tier}` : 'reconcile() differs from published';
     } catch (e) { rdDetail = e.message; }
     add('verdict_rederivation', okRd, rdDetail);

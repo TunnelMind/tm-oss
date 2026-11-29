@@ -23,6 +23,10 @@ Major bump 3.0.0 -> 4.0.0: log inclusion is on by default.
 - `verifyReceipt` never throws: a receipt nested too deep to walk, or a hostile option value, is returned as an error with `valid: false` (it threw a RangeError or TypeError before) (2026-11-22).
 - Tests: review hardening (test/hardening.test.mjs: frozen pins, never throws, bad endpoint, timeout, size cap), a log-key change through `logKeys` (and three documents that do not chain to the pins, a bare key array, a document for another log), redirects refused, error texts only whole and on their own status, only `false` opts out, a 400 past the head, whole-text matching, no fetch for an already-invalid receipt; pending, absent; the default fetch path end to end, a forged head, a lying leaf hash, wrong index and another log's head from the fetched proof, every way a fetch can fail, the opt-out, the URL override and a refused receipt id (test/inclusion-default.test.mjs) (2026-11-20).
 
+### Changed (scripts/, unpublished)
+
+- `scripts/verdict-lib/verify-receipt.js` reads both number forms of a verdict receipt. Since 2026-11-28 the issuer (tunnelmind-data-api#133) signs every non-integer as its `String(n)` spelling (`conduct.trust_score` `"0.8"`) and refuses floats; receipts signed before carry floats. A payload holding any non-integer is the old form and re-derives as before; otherwise `conduct.trust_score` / `conduct.confidence` decode from their exact `String(n)` spelling before `reconcile()`, and the result is compared encoded. A mix of the two forms, or a non-canonical spelling such as `"0.80"`, fails `verdict_rederivation`. `unsafeAllowNonIntegers` is now passed to the envelope check only for an old-form receipt, so a new-form one gets the full JS-safe-integer rule. Tests: test/verdict-decimals.test.mjs (2026-11-28).
+
 ## 3.0.0 — 2026-11-17 (published to npm)
 
 ### Breaking

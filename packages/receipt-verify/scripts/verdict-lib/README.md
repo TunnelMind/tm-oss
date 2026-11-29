@@ -25,6 +25,10 @@ pins it (and `src/jcs.ts`, and `../verify-log.mjs`) in `test/jcs-vectors.test.mj
   is standard base64 only, as the package's.
 - `jcs.js` refuses a lone surrogate, as `src/jcs.ts` does; the service copy
   still maps it to U+FFFD. A verdict receipt carrying one fails here.
+- `verify-receipt.js` carries its own copy of the issuer's decimal encoder
+  (`encodeNumbers`, the rule of the service's `api/utils/receipt-numbers.js`),
+  used to read new-form verdict receipts (decimals as `String(n)` strings,
+  2026-11-28); the service copy imports it. The two-form logic is the same in both.
 - Only what the kernel calls is kept: the service files' HMAC, API-key,
   timing-safe-compare, base64url, checkpoint-builder and tier-cap helpers
   have no caller in this repo and are not vendored.
