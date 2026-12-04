@@ -53,17 +53,28 @@ const encodeNumbers = (v) => {
   if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).map((k) => [k, encodeNumbers(v[k])]));
   return v;
 };
-// Only the exact String(n) spelling decodes, so "0.80", " 0.8" or "8e-1" stay
-// strings and fail re-derivation instead of being silently normalised.
+// Only the exact String(n) spelling of a non-integer decodes, so "0.80",
+// " 0.8" or "8e-1" stay strings, and so does "1": the encoder leaves a safe
+// integer a number, so it never emits "1". What stays a string fails below.
 const decimalToNumber = (v) => {
   if (typeof v !== 'string') return v;
   const n = Number(v);
-  return v !== '' && Number.isFinite(n) && String(n) === v ? n : v;
+  return v !== '' && Number.isFinite(n) && String(n) === v && !Number.isSafeInteger(n) ? n : v;
 };
 // reconcile() reads two numbers from the conduct side; decode just those.
 const decodeConduct = (c) => (c && typeof c === 'object'
   ? { ...c, trust_score: decimalToNumber(c.trust_score), confidence: decimalToNumber(c.confidence) }
   : c);
+// After the form is chosen (new form: after decoding), the two conduct numbers
+// must be a number, null or absent. reconcile() would coerce anything else
+// ("0.90" * 0.4, true * 0.4) or read it as no conduct, so a spelling the issuer
+// never emits could still re-derive. Returns the failure detail, or null.
+const CONDUCT_NUMBERS = ['trust_score', 'confidence'];
+const conductNumberError = (c) => {
+  if (c === null || typeof c !== 'object') return null;
+  const bad = CONDUCT_NUMBERS.find((k) => c[k] !== undefined && c[k] !== null && typeof c[k] !== 'number');
+  return bad ? `conduct.${bad} is not a number or a canonical decimal` : null;
+};
 
 // Pinned witness keys: base64 raw keys or { key_id, public_key } entries.
 const normWitness = (list) => (Array.isArray(list) ? list : [])
@@ -209,9 +220,12 @@ export async function verifyReceipt(receipt, { keys = PINNED_KEY_BUNDLE, logKey,
     let rdDetail;
     try {
       const conduct = legacy ? conductRaw : decodeConduct(conductRaw);
-      const rederived = reconcile(claimSide, conduct);
-      okRd = sameCanonical(legacy ? rederived : encodeNumbers(rederived), payload.reconciliation);
-      rdDetail = okRd ? `verdict.tier=${rederived.verdict.tier}` : 'reconcile() differs from published';
+      rdDetail = conductNumberError(conduct);
+      if (rdDetail === null) {
+        const rederived = reconcile(claimSide, conduct);
+        okRd = sameCanonical(legacy ? rederived : encodeNumbers(rederived), payload.reconciliation);
+        rdDetail = okRd ? `verdict.tier=${rederived.verdict.tier}` : 'reconcile() differs from published';
+      }
     } catch (e) { rdDetail = e.message; }
     add('verdict_rederivation', okRd, rdDetail);
   } else {

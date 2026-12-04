@@ -82,3 +82,67 @@ test('validly signed but inconsistent verdicts fail re-derivation in either form
     assert.equal(check(r, 'verdict_rederivation').pass, false, name);
   }
 });
+
+// ── Fable review 2026-11-28, L1 + L2: a conduct number must be a number ─────
+// Once the form is chosen, conduct.trust_score and conduct.confidence must be a
+// number, null or absent (new form: after decoding). Before, a spelling the
+// issuer's encoder never emits ("0.90", true, ["0.9"], or the integer string
+// "1", since the encoder leaves 1 a number) stayed a string, reconcile()
+// coerced it, and the verdict re-derived. Each case below is issuer-signed and
+// carries the reconciliation the spelling would give if read as its number,
+// the case most favourable to the spelling.
+const asNumber = (v) => (v === undefined || v === null ? v : Number(Array.isArray(v) ? v[0] : v));
+const reconAsNumber = (c) => enc(reconcile(claim, { ...c, trust_score: asNumber(c.trust_score), confidence: asNumber(c.confidence) }));
+const rederive = async (payload) => {
+  const { receipt, keys } = await makeVerdict(payload);
+  const r = await verifyReceipt(receipt, { keys });
+  assert.equal(check(r, 'receipt_signature').pass, true, `signature is genuine: ${JSON.stringify(r.checks)}`);
+  return check(r, 'verdict_rederivation');
+};
+
+test('new form: a confidence that is not an exact String(n) decimal fails re-derivation', async () => {
+  for (const v of ['0.90', '9e-1', ' 0.9', '0.9 ', '+0.9', '.9', '0x1', '', true, ['0.9'], { v: '0.9' }]) {
+    const c = { ...stringPayload.conduct, confidence: v };
+    const rd = await rederive({ ...stringPayload, conduct: c, reconciliation: reconAsNumber(c) });
+    assert.equal(rd.pass, false, `confidence=${JSON.stringify(v)}`);
+    assert.match(rd.detail, /conduct\.confidence is not a number/);
+  }
+});
+
+test('new form: an integer string the encoder never emits ("1", "0", "-1") does not decode', async () => {
+  for (const field of ['trust_score', 'confidence']) {
+    for (const v of ['1', '0', '-1']) {
+      const c = { ...stringPayload.conduct, [field]: v };
+      const rd = await rederive({ ...stringPayload, conduct: c, reconciliation: reconAsNumber(c) });
+      assert.equal(rd.pass, false, `${field}=${JSON.stringify(v)}`);
+    }
+  }
+});
+
+test('new form: a non-canonical trust_score fails even beside the no-conduct reconciliation', async () => {
+  // reconcile() reads a string trust_score as "no conduct"; the type check runs first.
+  for (const v of ['0.80', '8e-1', ' 0.8', 'junk']) {
+    const c = { ...stringPayload.conduct, trust_score: v };
+    const rd = await rederive({ ...stringPayload, conduct: c, reconciliation: enc(reconcile(claim, c)) });
+    assert.equal(rd.pass, false, `trust_score=${JSON.stringify(v)}`);
+  }
+});
+
+test('old form: a string confidence beside a float trust_score (a mix of forms) fails', async () => {
+  for (const v of ['0.9', ' 9e-1 ']) {
+    const rd = await rederive({ ...floatPayload, conduct: { ...conduct, confidence: v } });
+    assert.equal(rd.pass, false, `confidence=${JSON.stringify(v)}`);
+  }
+});
+
+test('a null or absent conduct number still verifies in either form', async () => {
+  const { confidence: _c, ...noConfidence } = conduct;
+  for (const c of [noConfidence, { ...conduct, confidence: null }, { ...conduct, trust_score: null }]) {
+    const old = { claim, conduct: c, reconciliation: reconcile(claim, c), issued_by: 'OAI-test' };
+    assert.equal((await rederive(enc(old))).pass, true, `new form ${JSON.stringify(c)}`);
+    // Old form needs a float somewhere to be read as old; a no-float payload is the new form.
+    if (Object.values(c).some((x) => typeof x === 'number' && !Number.isInteger(x))) {
+      assert.equal((await rederive(old)).pass, true, `old form ${JSON.stringify(c)}`);
+    }
+  }
+});
