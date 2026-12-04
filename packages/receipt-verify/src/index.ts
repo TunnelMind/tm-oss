@@ -23,7 +23,7 @@ import {
   keyUsableAt,
   type AttestationStrength,
 } from './keys.js';
-import { ACTIVE_PINS } from './active-pins.js';
+import { activePins } from './active-pins.js';
 import { b64ToBytes, signatureBytes, toAB } from './bytes.js';
 import {
   fetchRevocations,
@@ -42,6 +42,19 @@ import {
   type LogKeyMode,
   type SignedTreeHead,
 } from './log.js';
+import {
+  checkV2Pins,
+  fetchV2Entry,
+  lookupV2,
+  verifyV2Earliest,
+  verifyV2Inclusion,
+  V2ReadUnavailable,
+  type V2SignedTreeHead,
+} from './log-v2.js';
+import { productionV2Refusal, type V2LogPins, type V2StatementKey } from './pinned-v2.js';
+import { checkStatement, statementId, CTY_RECEIPT } from './statement.js';
+import { checkTestProfile, TEST_PROFILE_EXCLUSIVE, type TestProfile } from './profile.js';
+import { leafHash, bytesEqual } from './merkle.js';
 
 const subtle = globalThis.crypto.subtle;
 
@@ -172,6 +185,23 @@ export interface VerifyOptions {
    *  Anything else fails inclusion; a bare key array (no anchor) is refused
    *  before anything is fetched. */
   logKeys?: LogKeyDoc;
+  /** The Q12 v2 lookup (ADR-052 D9, Q12 pick (a)): when the v1 proof fetch
+   *  says `pending` or `absent`, ask receipts log v2 for this receipt's
+   *  statement by (iss, receipt_id, payload_sha256), check it in full
+   *  (verifyStatement's checks, payload byte-equal to JCS of this receipt)
+   *  and prove it under a pinned v2 log key. Only for a receipt under the
+   *  pinned bundle (the id-privacy rule), with the iss the pinned v2 keys
+   *  bind its key to, never one read from the receipt. Off by default in
+   *  this release: the route is not deployed (2026-11-29). With production
+   *  v2 pins still empty it reports `log_not_pinned`; under `testProfile`
+   *  it asks the profile's v2 log. */
+  v2Lookup?: boolean;
+  /** G5 check 3: swap every pinned trust root (receipt bundle, v1 log keys
+   *  and proof URL, v2 pins) for this test set, change nothing else, and
+   *  never report `valid: true`. Refused together with keys, keysUrl,
+   *  noFetchKeys, inclusion, logProofUrl, logKeys, allowKeyMismatch and the
+   *  unsafe* options. See profile.ts. */
+  testProfile?: TestProfile;
 }
 
 export interface VerifyResult {
@@ -187,7 +217,16 @@ export interface VerifyResult {
    *  again later), `absent` (the log has no record), `failed` (a proof did not
    *  verify), or `not_checked` (no proof). Every status
    *  but `included` is an error unless requireInclusion was false. */
-  log: { status: LogStatus; tree_size?: number; leaf_index?: number; log_key_id?: string; log_key?: LogKeyMode; sth_timestamp?: string };
+  log: {
+    status: LogStatus; tree_size?: number; leaf_index?: number; log_key_id?: string; log_key?: LogKeyMode; sth_timestamp?: string;
+    /** Set when the answer came from receipts log v2 (the Q12 lookup). */
+    log_id?: string; via?: 'v2_lookup'; earliest_sth_timestamp?: string;
+  };
+  /** Which trust roots were used: `production` (the pinned set) or `test`
+   *  (a testProfile, named in profile_name). Always present, so absence is
+   *  never the production signal. */
+  profile?: 'production' | 'test';
+  profile_name?: string;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -260,7 +299,7 @@ export async function verifyReceiptJson(
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     const error = msg.startsWith('duplicate key "') ? msg : `receipt JSON: ${msg}`;
-    return { valid: false, errors: [error], warnings: [], log: { status: 'not_checked' } };
+    return { valid: false, errors: [error], warnings: [], log: { status: 'not_checked' }, profile: opts.testProfile !== undefined ? 'test' : 'production' };
   }
   return verifyReceipt(parsed as unknown as Receipt, opts);
 }
@@ -283,7 +322,7 @@ export async function verifyReceipt(
     return await verifyReceiptUnguarded(receipt, opts);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    return { valid: false, errors: [`receipt could not be checked: ${msg}`], warnings: [], log: { status: 'not_checked' } };
+    return { valid: false, errors: [`receipt could not be checked: ${msg}`], warnings: [], log: { status: 'not_checked' }, profile: opts?.testProfile !== undefined ? 'test' : 'production' };
   }
 }
 
@@ -293,7 +332,27 @@ async function verifyReceiptUnguarded(
 ): Promise<VerifyResult> {
   const errors: string[]   = [];
   const warnings: string[] = [];
-  const out: VerifyResult = { valid: false, errors, warnings, log: { status: 'not_checked' } };
+  const out: VerifyResult = { valid: false, errors, warnings, log: { status: 'not_checked' }, profile: 'production' };
+
+  // testProfile: the test set stands in for every pin; nothing else changes.
+  const profile = opts.testProfile;
+  if (profile !== undefined) {
+    out.profile = 'test';
+    if (profile && typeof profile.name === 'string') out.profile_name = profile.name;
+    const clash = TEST_PROFILE_EXCLUSIVE.filter((k) => k !== 'log' && (opts as Record<string, unknown>)[k] !== undefined);
+    if (opts.requireInclusion === false) clash.push('requireInclusion' as never);
+    if (clash.length > 0) {
+      errors.push(`test_profile_exclusive: testProfile cannot be combined with ${clash.join(', ')}`);
+      return out;
+    }
+    const why = checkTestProfile(profile);
+    if (why) { errors.push(why); return out; }
+    warnings.push(`TEST profile ${profile.name}: valid is never true under a test profile`);
+  }
+  const active = activePins();
+  const pinnedBundle: KeyBundle = profile ? profile.bundle : active.bundle;
+  const pinnedLogKeys: LogKeyDoc = profile ? profile.v1.log_keys : active.logKeys;
+  const logProofUrl = profile ? profile.v1.proof_url : opts.logProofUrl;
 
   if (!receipt || typeof receipt !== 'object') {
     errors.push('receipt must be a non-null object');
@@ -350,7 +409,7 @@ async function verifyReceiptUnguarded(
       bundle = opts.keys
         ?? (opts.keysUrl && !opts.noFetchKeys
           ? await fetchKeyBundle({ url: opts.keysUrl, fetcher: opts.fetcher })
-          : ACTIVE_PINS.bundle);
+          : pinnedBundle);
       resolvedKey = resolveKey(bundle, keyId);
       // allowKeyMismatch never rescues an unresolved key_id.
       if (!resolvedKey) errors.push(`signature.key_id ${keyId} not present in key bundle`);
@@ -526,7 +585,7 @@ async function verifyReceiptUnguarded(
     // is not in this log, and its id would leak to it. Fetch only once every
     // other check has passed: a receipt that is already invalid gains
     // nothing from a proof, and its id is not sent.
-    if (bundle !== ACTIVE_PINS.bundle) {
+    if (bundle !== pinnedBundle) {
       errors.push('log inclusion: required but no inclusion proof was supplied (pass inclusion, or requireInclusion: false)');
     } else if (opts.logKeys !== undefined && !isKeyDocument(opts.logKeys)) {
       // A bare key array would be trusted as given, with no anchor on the
@@ -536,16 +595,23 @@ async function verifyReceiptUnguarded(
       errors.push('log inclusion: not checked: the receipt already failed the checks above');
     } else {
       try {
-        const proof = await fetchInclusionProof(receipt.receipt_id, { url: opts.logProofUrl, fetcher: opts.fetcher });
+        const proof = await fetchInclusionProof(receipt.receipt_id, { url: logProofUrl, fetcher: opts.fetcher });
         // logId stays the pinned log's, and verifyReceiptInclusion anchors
         // the document's first key on the pinned receipt keys.
-        inc = { proof, logKeys: opts.logKeys ?? ACTIVE_PINS.logKeys, logId: ACTIVE_PINS.logKeys.log_id };
+        inc = { proof, logKeys: opts.logKeys ?? pinnedLogKeys, logId: pinnedLogKeys.log_id };
       } catch (e) {
         const kind = e instanceof LogProofUnavailable ? e.kind : 'unavailable';
         const msg = (e as Error).message;
         // Pending is never a pass: until a signed head holds the receipt, a
         // key holder could still be withholding it.
-        if (kind === 'pending') {
+        if ((kind === 'pending' || kind === 'absent') && opts.v2Lookup === true) {
+          // Q12 condition 5: a v1 `pending` or `absent` moves on to v2, and
+          // is never reported as a wait on its own.
+          const v2 = await lookupReceiptInV2(receipt, signingKey, profile ? profile.v2 : active.v2.production, !profile, kind, opts.fetcher);
+          out.log = v2.log;
+          for (const e of v2.errors) errors.push(`log inclusion: ${e}`);
+          if (v2.log.status !== 'included' && v2.errors.length === 0) errors.push(`log inclusion: ${kind} in v1 (${msg}) and in v2`);
+        } else if (kind === 'pending') {
           out.log = { status: 'pending' };
           errors.push(`log inclusion: pending: ${msg}; verify again after the next head`);
         } else if (kind === 'absent') {
@@ -560,7 +626,7 @@ async function verifyReceiptUnguarded(
   if (inc) {
     // Receipt keys = the bundle in use plus the pinned one, so a log key
     // that is also a receipt key is caught whichever bundle signed.
-    const receiptKeys = [...(Array.isArray(bundle?.keys) ? bundle.keys : []), ...ACTIVE_PINS.bundle.keys];
+    const receiptKeys = [...(Array.isArray(bundle?.keys) ? bundle.keys : []), ...pinnedBundle.keys];
     const r = await verifyReceiptInclusion(receipt, inc.proof, inc.sth, inc.logKeys, {
       requireKeyId: inc.requireKeyId,
       logId: inc.logId,
@@ -578,8 +644,241 @@ async function verifyReceiptUnguarded(
     if (r.status === 'included' && headTs !== undefined) out.log.sth_timestamp = headTs;
   }
 
-  out.valid = errors.length === 0;
+  // Never valid under a test profile (D7, Q22): the mark is in `profile`.
+  out.valid = errors.length === 0 && !profile;
   return out;
+}
+
+// ── receipts log v2: the Q12 lookup ──────────────────────────────────────────
+
+const toHex = (b: Uint8Array): string => Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join('');
+
+/** Strict standard base64 (canonical, padded) for statement bytes. */
+function statementBytesFromB64(v: unknown): Uint8Array | null {
+  try { return typeof v === 'string' && v.length > 0 ? signatureBytes(v) : null; } catch { return null; }
+}
+
+/** Q12 (a): find this receipt's statement in v2 and prove it. The receipt
+ *  passed checks 1-7 already (the lookup runs only then), so the inner
+ *  receipt is not checked again: the statement's payload must be
+ *  byte-equal to JCS of it, so it is the same receipt. Statuses (R6-7): v2
+ *  has it and it proves → included; v2 404 → v1's status; v2 204 →
+ *  pending; v2 unreachable or anything failing → an error. */
+async function lookupReceiptInV2(
+  receipt: Receipt, signingKey: SigningKeyEntry | null, pins: V2LogPins, isProduction: boolean, v1Kind: 'pending' | 'absent', fetcher?: typeof fetch,
+): Promise<{ log: VerifyResult['log']; errors: string[] }> {
+  const fail = (status: LogStatus, e: string) => ({ log: { status }, errors: [e] });
+  const why = checkV2Pins(pins);
+  if (why) return fail(v1Kind, `v2 lookup: ${why}`);
+  const refusal = isProduction ? productionV2Refusal(pins) : (pins.log_keys.length === 0 ? `log_not_pinned: ${pins.log_id} has no pinned log key` : null);
+  if (refusal) return fail(v1Kind, refusal.replace(/^(\w+): /, '$1: v2 lookup: '));
+  if (!signingKey) return fail(v1Kind, 'v2 lookup: no signing key');
+  // The iss this key is bound to, from the pins, never from the receipt.
+  const key: V2StatementKey | undefined = pins.statement_keys.find((k) => k.key_id === signingKey.key_id && k.cty === CTY_RECEIPT
+    && sameB64Key(k.public_key, signingKey.public_key));
+  if (!key) return fail(v1Kind, `v2 lookup: no pinned v2 statement key binds ${signingKey.key_id} to an issuer`);
+  const payload = canonicalizeBytes(receipt as unknown as JsonValue);
+  const payloadSha = toHex(new Uint8Array(await subtle.digest('SHA-256', toAB(payload))));
+  let data: Record<string, unknown>;
+  try {
+    data = await lookupV2({ iss: key.iss, receipt_id: receipt.receipt_id, payload_sha256: payloadSha }, pins, { fetcher });
+  } catch (e) {
+    const kind = e instanceof V2ReadUnavailable ? e.kind : 'unavailable';
+    const msg = (e as Error).message;
+    if (kind === 'absent') return { log: { status: v1Kind, log_id: pins.log_id, via: 'v2_lookup' }, errors: [] };
+    if (kind === 'pending') return { log: { status: 'pending', log_id: pins.log_id, via: 'v2_lookup' }, errors: [`pending: v2: ${msg}; verify again after the next head`] };
+    return fail(v1Kind, `v2 lookup: unavailable: ${msg}`);
+  }
+  const bytes = statementBytesFromB64(data.statement);
+  if (!bytes) return fail('failed', 'v2 lookup: statement is not canonical standard base64');
+  const c = await checkStatement({ bytes, pins, payload, expectIss: key.iss });
+  if (c.errors.length > 0 || !c.statement) return { log: { status: 'failed', log_id: pins.log_id, via: 'v2_lookup' }, errors: c.errors.map((e) => `v2 statement: ${e}`) };
+  const leaf = await leafHash(c.statement);
+  const r = await verifyV2Inclusion(leaf, data, data.sth, pins);
+  const log: VerifyResult['log'] = { status: r.status, log_id: pins.log_id, via: 'v2_lookup' };
+  if (r.tree_size !== undefined) log.tree_size = r.tree_size;
+  if (r.leaf_index !== undefined) log.leaf_index = r.leaf_index;
+  if (r.log_key_id !== undefined) log.log_key_id = r.log_key_id;
+  if (r.sth_timestamp !== undefined) log.sth_timestamp = r.sth_timestamp;
+  const errs = r.errors.map((e) => `v2: ${e}`);
+  if (r.status === 'included' && data.earliest_sth !== undefined) {
+    const ew = await verifyV2Earliest(data.earliest_sth, data.consistency, data.sth as V2SignedTreeHead, r.leaf_index as number, pins);
+    if (ew) { errs.push(`v2: ${ew}`); log.status = 'failed'; } else log.earliest_sth_timestamp = (data.earliest_sth as V2SignedTreeHead).timestamp;
+  }
+  return { log, errors: errs };
+}
+
+function sameB64Key(a: string, b: string): boolean {
+  try { const x = b64ToBytes(a); const y = b64ToBytes(b); return x.length === 32 && bytesEqual(x, y); } catch { return false; }
+}
+
+// ── verifyStatement (ADR-052 D7) ─────────────────────────────────────────────
+
+export interface StatementVerifyOptions {
+  /** Which pinned v2 log: `production` (default; EMPTY in this release, so
+   *  every check is refused with `log_not_pinned`) or `staging` (the
+   *  weather staging log, results marked `profile: 'staging'`). */
+  log?: 'production' | 'staging';
+  /** G5 check 3: the test v2 log and keys instead of any pinned set. */
+  testProfile?: TestProfile;
+  /** The receipt the statement was made from. Required for a detached
+   *  statement (its JCS bytes are put back in the payload slot); for an
+   *  attached one the payload must be byte-equal to JCS of it. */
+  receipt?: unknown;
+  /** Statements a bet's stream is read from (D4, Q16). */
+  subjectStatements?: Uint8Array[];
+  /** A proof you already hold: { proof, sth? } in the v2 dialect (log-v2.ts).
+   *  Without it, the entry's proof is fetched by statement id (D9). */
+  inclusion?: { proof: unknown; sth?: unknown };
+  /** Inclusion is required by default (D7). UNSAFE to set false. */
+  requireInclusion?: boolean;
+  fetcher?: typeof fetch;
+  /** For the inner Receipt v1.0 check, as in verifyReceipt. */
+  revocations?: RevocationFeed;
+  revocationsUrl?: string;
+  unsafeSkipRevocations?: boolean;
+}
+
+export interface StatementVerifyResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  profile: 'production' | 'staging' | 'test';
+  profile_name?: string;
+  /** D9 entry id: lowercase hex SHA-256 of the (attached) statement. */
+  statement_id?: string;
+  /** D2 leaf: 0x hex SHA-256(0x00 || statement). */
+  leaf_hash?: string;
+  iss?: string;
+  sub?: string;
+  kid?: string;
+  cty?: string;
+  receipt_id?: string;
+  log: { status: LogStatus; log_id?: string; tree_size?: number; leaf_index?: number; log_key_id?: string; sth_timestamp?: string };
+}
+
+/**
+ * Verify one receipts-log v2 statement (ADR-052 D7): COSE_Sign1 under a
+ * pinned `use: "receipt"` key bound to its iss and cty, strict Ed25519, the
+ * header allow-list, the whole statement re-encoding to itself, payload ==
+ * JCS(parse(payload)), sub derived from the payload, the inner receipt
+ * through verifyReceipt, then inclusion under a pinned v2 log key with size,
+ * index and time from the signed head. Never throws; fails closed.
+ */
+export async function verifyStatement(bytes: Uint8Array, opts: StatementVerifyOptions = {}): Promise<StatementVerifyResult> {
+  const out: StatementVerifyResult = { valid: false, errors: [], warnings: [], profile: 'production', log: { status: 'not_checked' } };
+  try {
+    await verifyStatementUnguarded(bytes, opts, out);
+  } catch (e) {
+    out.errors.push(`statement could not be checked: ${(e as Error).message}`);
+  }
+  // Only the production profile can be valid: a staging or test proof
+  // reports every check, but a caller reading only `valid` cannot accept it.
+  out.valid = out.errors.length === 0 && out.profile === 'production';
+  return out;
+}
+
+async function verifyStatementUnguarded(bytes: Uint8Array, opts: StatementVerifyOptions, out: StatementVerifyResult): Promise<void> {
+  const { errors, warnings } = out;
+  let pins: V2LogPins;
+  const active = activePins();
+  const profile = opts.testProfile;
+  if (profile !== undefined) {
+    out.profile = 'test';
+    if (profile && typeof profile.name === 'string') out.profile_name = profile.name;
+    const clash = (['log', 'inclusion', 'unsafeSkipRevocations'] as const).filter((k) => opts[k] !== undefined);
+    if (opts.requireInclusion === false) clash.push('requireInclusion' as never);
+    if (clash.length > 0) { errors.push(`test_profile_exclusive: testProfile cannot be combined with ${clash.join(', ')}`); return; }
+    const why = checkTestProfile(profile);
+    if (why) { errors.push(why); return; }
+    warnings.push(`TEST profile ${profile.name}: valid is never true under a test profile`);
+    pins = profile.v2;
+  } else if (opts.log === undefined || opts.log === 'production') {
+    pins = active.v2.production;
+  } else if (opts.log === 'staging') {
+    out.profile = 'staging';
+    pins = active.v2.staging;
+    warnings.push(`staging log ${pins.log_id}: not a production proof; valid is never true for staging`);
+  } else {
+    errors.push(`log: unknown value ${String(opts.log)} (production or staging)`);
+    return;
+  }
+  out.log.log_id = pins.log_id;
+  const bad = checkV2Pins(pins);
+  if (bad) { errors.push(bad); return; }
+  const refusal = out.profile === 'production' ? productionV2Refusal(pins)
+    : (pins.log_keys.length === 0 || pins.statement_keys.length === 0 ? `log_not_pinned: ${pins.log_id} has no pinned keys` : null);
+  if (refusal) { errors.push(`${refusal}; nothing was checked or fetched`); return; }
+
+  let payload: Uint8Array | undefined;
+  if (opts.receipt !== undefined) {
+    try { payload = canonicalizeBytes(opts.receipt as JsonValue); } catch (e) { errors.push(`receipt: ${(e as Error).message}`); return; }
+  }
+  const c = await checkStatement({ bytes, pins, payload, subjectStatements: opts.subjectStatements });
+  errors.push(...c.errors);
+  if (c.header) { out.iss = c.header.iss; out.sub = c.header.sub; out.kid = c.header.kid; out.cty = c.header.cty; }
+  if (c.receipt && typeof c.receipt.receipt_id === 'string') out.receipt_id = c.receipt.receipt_id;
+  if (!c.statement) return;
+  out.statement_id = await statementId(c.statement);
+  const leaf = await leafHash(c.statement);
+  out.leaf_hash = '0x' + toHex(leaf);
+
+  // The inner receipt, through verifyReceipt, under the one key the
+  // statement is pinned to (its bundle entry when the bundle in use has the
+  // same key, so its window and ceiling apply). Its own inclusion is v2's,
+  // below, so v1 inclusion is off for this call.
+  if (c.receipt && c.key) {
+    const k = c.key;
+    const bundleKeys = (profile ? profile.bundle : active.bundle).keys;
+    const known = bundleKeys.find((b) => b && b.key_id === k.key_id && sameB64Key(b.public_key, k.public_key));
+    const entry: SigningKeyEntry = known ?? {
+      key_id: k.key_id, algorithm: 'Ed25519', public_key: k.public_key, status: 'active',
+      ...(k.attestation_strength ? { attestation_strength: k.attestation_strength } : {}),
+    };
+    const inner = await verifyReceipt(c.receipt as unknown as Receipt, {
+      keys: { keys: [entry] },
+      requireInclusion: false,
+      fetcher: opts.fetcher,
+      revocations: opts.revocations,
+      revocationsUrl: opts.revocationsUrl,
+      unsafeSkipRevocations: opts.unsafeSkipRevocations,
+    });
+    for (const e of inner.errors) errors.push(`inner_receipt_invalid: ${e}`);
+    for (const w of inner.warnings) warnings.push(`inner receipt: ${w}`);
+  }
+
+  // Inclusion (D7: required by default; size, index, time from the head).
+  if (opts.inclusion !== undefined) {
+    if (opts.inclusion === null || typeof opts.inclusion !== 'object') { errors.push('inclusion: not { proof, sth? }'); return; }
+    const r = await verifyV2Inclusion(leaf, opts.inclusion.proof, opts.inclusion.sth, pins);
+    applyV2(out, r);
+  } else if (opts.requireInclusion === false) {
+    warnings.push('log inclusion: not checked (requireInclusion: false)');
+  } else if (errors.length > 0) {
+    // A statement that already failed gains nothing from a proof, and its
+    // id is not sent.
+    errors.push('log inclusion: not checked: the statement already failed the checks above');
+  } else {
+    try {
+      const data = await fetchV2Entry(out.statement_id, pins, { fetcher: opts.fetcher });
+      applyV2(out, await verifyV2Inclusion(leaf, data, data.sth, pins));
+    } catch (e) {
+      const kind = e instanceof V2ReadUnavailable ? e.kind : 'unavailable';
+      const msg = (e as Error).message;
+      if (kind === 'pending') { out.log.status = 'pending'; errors.push(`log inclusion: pending: ${msg}; verify again after the next head`); }
+      else if (kind === 'absent') { out.log.status = 'absent'; errors.push(`log inclusion: absent: ${msg}`); }
+      else errors.push(`log inclusion: proof fetch failed: ${msg}`);
+    }
+  }
+}
+
+function applyV2(out: StatementVerifyResult, r: Awaited<ReturnType<typeof verifyV2Inclusion>>): void {
+  out.log = { status: r.status, log_id: r.log_id };
+  if (r.tree_size !== undefined) out.log.tree_size = r.tree_size;
+  if (r.leaf_index !== undefined) out.log.leaf_index = r.leaf_index;
+  if (r.log_key_id !== undefined) out.log.log_key_id = r.log_key_id;
+  if (r.sth_timestamp !== undefined) out.log.sth_timestamp = r.sth_timestamp;
+  for (const e of r.errors) out.errors.push(`log inclusion: ${e}`);
 }
 
 // Re-exports for advanced consumers. bytesToHex / sha256HexPrefixed are also
@@ -666,3 +965,30 @@ export {
   HASH_LENGTH,
 } from './merkle.js';
 export type { InclusionInput, ConsistencyInput } from './merkle.js';
+export {
+  verifyV2Sth,
+  verifyV2Inclusion,
+  fetchV2Entry,
+  lookupV2,
+  V2ReadUnavailable,
+  MAX_V2_READ_BYTES,
+} from './log-v2.js';
+export type { V2SignedTreeHead, V2InclusionProof, V2SthResult, V2InclusionResult, V2LookupQuery } from './log-v2.js';
+export { PINNED_V2_LOGS, V2_PRODUCTION_LOG_ID, V2_STAGING_LOG_ID, V2_PRODUCTION_PRECONDITIONS } from './pinned-v2.js';
+export type { V2LogPins, V2LogKey, V2StatementKey } from './pinned-v2.js';
+export {
+  parseStatement,
+  readHeader,
+  sigStructure,
+  statementId,
+  statementLeafHash,
+  COSE_SIGN1_TAG,
+  ALG_ED25519,
+  CTY_RECEIPT,
+  CTY_WX_RECEIPT,
+  MAX_STATEMENT_BYTES,
+} from './statement.js';
+export { decode as cborDecode, encode as cborEncode } from './cbor.js';
+export { verifyStrict as verifyEd25519Strict } from './ed25519-strict.js';
+export { checkTestProfile, TEST_LOG_ID_RE } from './profile.js';
+export type { TestProfile } from './profile.js';

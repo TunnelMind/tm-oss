@@ -20,7 +20,7 @@ import {
   PINNED_KEY_BUNDLE,
   PINNED_LOG_KEYS,
 } from '../dist/index.js';
-import { ACTIVE_PINS } from '../dist/active-pins.js';
+import { _replaceActivePinsForTests } from '../dist/active-pins.js';
 import { makeReceipt, makeEphemeralKey, makeRevocations } from './_helpers.mjs';
 
 const subtle = webcrypto.subtle;
@@ -46,17 +46,17 @@ const hex = (b) => '0x' + Buffer.from(b).toString('hex');
 let issuer;
 before(async () => {
   issuer = await makeEphemeralKey();
-  ACTIVE_PINS.bundle = {
+  _replaceActivePinsForTests({ bundle: {
     ...PINNED_KEY_BUNDLE,
     keys: [{
       key_id: KEY_ID, algorithm: 'Ed25519', public_key: issuer.publicKeyB64, status: 'active',
       created_at: '2026-01-01T00:00:00Z', rotation_after: '2099-01-01T00:00:00Z', attestation_strength: 'software',
     }],
-  };
-  ACTIVE_PINS.logKeys = {
+  },
+  logKeys: {
     log_id: PINNED_LOG_KEYS.log_id,
     keys: [{ key_id: KEY_ID, public_key: issuer.publicKeyB64, from_tree_size: 0, until_tree_size: null, shared_with_receipts: true }],
-  };
+  } });
 });
 
 async function signSth(signer, body) {

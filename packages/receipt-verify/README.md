@@ -153,9 +153,13 @@ interface VerifyResult {
 | `inclusion` | (fetched) | `{ proof, sth?, logKeys, requireKeyId?, logId? }`: a proof you already hold, checked under pinned **log** keys (`logKeys`: the log's key document, e.g. `PINNED_LOG_KEYS`, or a key array); a failed proof is an error. Without it, see `requireInclusion`. See below |
 | `requireInclusion` | `true` | The receipt must be proven in the log. With no `inclusion` and the pinned bundle, the proof is fetched from `logProofUrl` by `receipt_id` and checked under `PINNED_LOG_KEYS`; a failed fetch is an error. With `keys`/`keysUrl` nothing is fetched and no `inclusion` is an error. **UNSAFE** to set `false`: a receipt the issuer never logged then verifies (`result.log.status` `not_checked`) |
 | `logProofUrl` | `data.tunnelmind.ai/v1/receipts/log/proof` | Proof endpoint for the default fetch (a mirror of the same log); https only, no user name or password. The receipt_id is sent only after every other check has passed; the fetch gives up after 10 s or 64 KiB and follows no redirect (a 3xx is an error; a custom `fetcher` must honour `init.redirect`) |
+| `v2Lookup` | `false` | The Q12 lookup (ADR-052): when the v1 proof fetch says `pending` or `absent`, ask receipts log v2 by `(iss, receipt_id, payload_sha256)` and prove the statement it returns. Off in this release (the route is not deployed); with production v2 pins still empty it reports `log_not_pinned`. See "Receipts log v2" |
+| `testProfile` | (none) | G5 check 3 only: replace every pin with a test set; `valid` is never `true` under it. See "Receipts log v2" |
 | `logKeys` | `PINNED_LOG_KEYS` | The log's key document for the default fetch, e.g. the one served at `LOG_KEYS_URL` after a log-key change. Trusted only as far as it chains back to the pins: first key a pinned receipt key, each later key handed over by the one before, `log_id` the pinned log's. A bare key array is refused (it would carry no anchor); `inclusion.logKeys` still takes one, for keys you pinned yourself |
 
 ### Lower-level exports
+
+v2 (ADR-052): `verifyStatement`, `verifyV2Sth`, `verifyV2Inclusion`, `fetchV2Entry`, `lookupV2`, `V2ReadUnavailable`, `PINNED_V2_LOGS`, `V2_PRODUCTION_LOG_ID`, `V2_STAGING_LOG_ID`, `parseStatement`, `readHeader`, `sigStructure`, `statementId`, `statementLeafHash`, `cborDecode`, `cborEncode`, `verifyEd25519Strict`, `checkTestProfile`, and their types.
 
 `fetchKeyBundle`, `resolveKey`, `keyUsableAt`, `clearKeyCache`, `DEFAULT_KEYS_URL`, `KEY_BUNDLE_CACHE_TTL_MS`, `PINNED_KEY_BUNDLE`, `PINNED_KEYS_FETCHED_AT`, `PINNED_LOG_KEYS`, `PINNED_LOG_KEYS_FETCHED_AT`, `LOG_KEYS_URL`, `checkLogKeyDoc`, `fetchRevocations`, `isKeyRevoked`, `isReceiptRevoked`, `clearRevocationCache`, `DEFAULT_REVOCATIONS_URL`, `REVOCATION_CACHE_TTL_MS`, `canonicalize`, `canonicalizeBytes`, `parseJsonStrict`, `bytesToHex`, `sha256HexPrefixed`, `RECEIPT_VERSION`, and the types `Receipt`, `VerifyOptions`, `VerifyResult`, `KeyBundle`, `SigningKeyEntry`, `AttestationStrength`, `RevocationFeed`, `JsonValue`, `LogKeyDoc`, `LogKeyDocEntry`, `LogKeyHandover`. See `ARCHITECTURE.md` for the module map and trust boundaries.
 
@@ -352,6 +356,100 @@ Lower-level: `verifySth`, `verifyReceiptInclusion`, `verifySthConsistency`,
 `checkLogKeyDoc`, `receiptLeafHash`, and the raw RFC 9162 primitives `leafHash`, `nodeHash`,
 `verifyInclusion`, `verifyConsistency`, `parseHash`.
 
+## Receipts log v2 (ADR-052): statements, pins, the lookup
+
+**Status, 2026-11-29: not a production verifier yet.** Receipts log v2 is
+specified by tunnelmind-spec ADR-052 (accepted) and runs today only as a
+weather-only **staging** log at `https://data.tunnelmind.ai/v2/log`
+(`log_id` `tunnelmind-log-v2-staging`). The production v2 log
+(`tunnelmind-receipts-log-v2`) has no published key, so this release pins
+**no** production v2 key: every production v2 check is refused with
+`log_not_pinned` before anything is fetched. ADR-052 gate G5 check 1 is the
+release that pins it.
+
+**`valid` is true only for production.** A staging (`log: 'staging'`) or
+test (`testProfile`) run reports every check's result in `errors` and
+`log.status`, with `valid: false` and `profile` set, so a caller that reads
+only `valid` can never accept a staging or test proof. As production is
+unpinned, no v2 result is `valid: true` in this release.
+
+**Precondition of the G5 check-1 pin PR.** This release has no landmarks,
+no `includedBy` on v2, no D11 dating and no D8 link, and its test suite
+can still swap the (deep-frozen) pins in-process through an internal module
+that the package exports do not reach. The production v2 pins stay empty
+until all five are closed: `V2_PRODUCTION_PRECONDITIONS` records
+each as `false`, a production pin set is refused at run time while any is
+false (`v2_preconditions_unmet`), and a test fails if a production pin is
+added first.
+
+A v2 leaf is one COSE_Sign1 **Signed Statement** (CBOR tag 18) whose payload
+is the JCS bytes of the receipt; `leaf = SHA-256(0x00 || statement)`.
+
+```js
+import { verifyStatement } from '@tunnelmindai/receipt-verify';
+
+// bytes: the statement (Uint8Array). For a detached one (as public reads
+// serve it), pass the receipt it was made from as `receipt`.
+const r = await verifyStatement(bytes, { log: 'staging' });
+// r.valid (false for staging), r.errors, r.profile ('production' | 'staging' | 'test'),
+// r.iss, r.sub, r.kid, r.statement_id, r.leaf_hash,
+// r.log: { status, log_id, tree_size, leaf_index, log_key_id, sth_timestamp }
+```
+
+`verifyStatement` checks, in the log's own order (D9): tag 18, four
+elements, an empty unprotected header, the whole statement and its
+protected header re-encoding to themselves (core deterministic CBOR);
+exactly the header labels 1 (`alg` -19), 3 (`cty`), 4 (`kid`) and 15 (CWT
+`{1: iss, 2: sub}`), anything else refused, `crit` included; `kid` a pinned
+`use: "receipt"` key of **that log's** pin set, bound to the header's `iss`
+and `cty`; the COSE signature as strict Ed25519 (S below L, canonical and
+large-order R and A); `payload == JCS(parse(payload))`; `kid` equal to the
+inner `signature.key_id` and the inner `public_key` the pinned key; `sub`
+derived from the payload (a weather bet's stream needs the statement it
+names, in `subjectStatements`, else `sub_unchecked`); the inner receipt
+through `verifyReceipt`; then inclusion, required by default, under a v2 log
+key pinned **for that `log_id`**, with tree size, index and time taken only
+from the signed head. Every error string starts with a stable code
+(`malformed_cose`, `header_not_allowed`, `unknown_kid`, `signature_invalid`,
+`log_id_mismatch`, `log_not_pinned`, …).
+
+Pins (`PINNED_V2_LOGS`, frozen): `production` (empty, refuses) and `staging`
+(the staging log key `tm-log-2026-11` and the weather agent's statement key
+`rune-e178a040`). A key pinned for one log never counts for another: a
+staging head offered for a production claim fails with `log_id_mismatch`,
+and the production pins hold no key at all.
+
+**The Q12 lookup** (`verifyReceipt(receipt, { v2Lookup: true })`): a Receipt
+v1.0 issued after the v1 freeze is in no log as JSON. When the v1 fetch
+says `pending` or `absent`, the verifier asks
+`GET /v2/log/entries?iss&receipt_id&payload_sha256` with the `iss` the
+pinned v2 keys bind the receipt's key to (never one read from the receipt)
+and the SHA-256 of JCS of the receipt it holds, puts that JCS back in the
+returned statement's payload slot, and runs the statement checks and the v2
+inclusion proof (and, when the answer carries one, the earliest covering
+head with its consistency proof). Only for a receipt under the pinned
+bundle. A v2 404 keeps v1's status; v2 unreachable is an error. The route
+is not deployed yet, so the client is tested against recorded answers
+(`test/vectors/v2/test-profile/`), and it is off by default in this
+release. A verifier cannot tell "no entry" from "the log holds other bytes
+under this pair": both read as v1's `pending` or `absent`.
+
+**`testProfile`** (G5 check 3): one option that replaces every pinned trust
+root (receipt bundle, test v1 log keys and proof URL, test v2 pins) with a
+test set and changes nothing else. It is refused together with `keys`,
+`keysUrl`, `noFetchKeys`, `inclusion`, `logProofUrl`, `logKeys`,
+`allowKeyMismatch`, `requireInclusion: false` and the `unsafe*` options; its
+logs must be `tunnelmind-receipts-log-test-v<n>`; a profile holding any key
+pinned for production or staging is refused (`test_profile_mixed`); every
+result carries `profile` (`production` when none is set); and `valid` is
+never `true` under it. Read `log.status` (`included`) and `errors` instead.
+
+Not in this release (open in ADR-052): COSE Receipts (RFC 9942) and `vdp`
+checks, C2SP checkpoints and cosigners, landmarks, the freeze mark and
+ceiling, the D8 link and numbered-log rules, D11 revocation, the `use` and
+`alg` fields of an ADR-053 key document (the v2 pins carry them directly),
+and the production v2 pins.
+
 ## Verifying receipts you didn't issue
 
 Receipts are designed to be verifiable by anyone — the receipt names its signing key by `key_id`, and the verifier checks the signature against that key in a pinned bundle (the receipt's embedded public key is only compared, never trusted). You don't need credentials, an account, or any prior relationship with the issuer.
@@ -369,7 +467,28 @@ node scripts/verify-log.mjs consistency <proof.json> <older_sth.json> <newer_sth
 node scripts/verify-log.mjs sth         <sth.json> <public_key_b64> [--receipt-key=<b64> [--allow-shared]]
 node scripts/verify-log.mjs sth         <sth.json> --log-keys <doc.json> --receipt-key=<b64>
 node scripts/verify-log.mjs handover    <doc.json> --receipt-key=<b64>
+node scripts/verify-log.mjs inclusion   <proof.json> [sth.json] --key <v2_log_key_b64> --receipt <receipt.json> --statement <statement> [--log-id <id>] [--statement-key=<b64>]
 ```
+
+**Receipts log v2** (`inclusion --statement`): for a receipt issued after
+the v1 freeze, the leaf is its statement, not the receipt. Get the statement
+and its proof from data-api's v2 routes: `GET /v2/log/entries/{id}` (`id`
+the lowercase hex SHA-256 of the statement; the public answer carries the
+statement with its payload detached, the inclusion proof and the head) or,
+once it is deployed, the lookup `GET /v2/log/entries?iss=…&receipt_id=…&payload_sha256=…`.
+Pass that answer as `proof.json` and as `--statement` (or a raw `.cose`
+file), the receipt as `--receipt`, the v2 log key as `--key` and the
+`log_id` you mean as `--log-id` (staging: `tunnelmind-log-v2-staging`; the
+production v2 log has no published key yet). Take the key from the v2 log's
+key document and compare it with the key this repository pins
+(`src/pinned-v2.ts`): a fetched key document is not a pin. The receipt must
+be the statement's payload (`inclusion` is false, exit 1, when it is not).
+**Without `--statement-key` no COSE signature and no header is checked**:
+the run shows only that the statement is in the log. With it, the output
+adds `statement_header` (exactly D4's labels, `alg` -19, `kid` equal to
+the receipt's `key_id`) and `statement_signature` (strict Ed25519: S below
+L, canonical large-order R and A).
+This is the script in the public `TunnelMind/receipt-verify` repository.
 
 `proof.json` / `sth.json` are exactly the `data` objects returned by
 `GET data.tunnelmind.ai/v1/receipts/log/{sth,proof,consistency}`.

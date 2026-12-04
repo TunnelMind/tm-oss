@@ -1,0 +1,28 @@
+{
+    "ok": true,
+    "data": {
+        "leaf_index": 5,
+        "tree_size": 10,
+        "leaf_hash": "0xc25bee89c787944fb69e70157736c2e7796fa59041237bd03f0826b046039fca",
+        "inclusion_path": [
+            "0xc67a7df3c70bd88db08da3752a56dd515a15b5b4db73b196ef5f149589ca82f4",
+            "0x4c5d9a97a43d02f93851c7c2f77052989149908caeef014c022128eb5f5c1641",
+            "0x1e7f6832bc8af4bfab5a9f55e1476ab4273a4f3b15e39b0add9e5beccf4013b7",
+            "0x54542b5e578b5ce550b1e450b5dbfcdc2910c242a9775067b41b5771056ab375"
+        ],
+        "root_hash": "0x4e6b792fcc187b66478e8486637c14760f94156ca289c494d5558d71079da1e3",
+        "sth": {
+            "key_id": "tm-log-2026-11",
+            "log_id": "tunnelmind-log-v2-staging",
+            "root_hash": "0x4e6b792fcc187b66478e8486637c14760f94156ca289c494d5558d71079da1e3",
+            "signature": {
+                "value": "BsqpKXGz+rRx2mPVBHvYl+8/ZFcyV/4F2T5dHckpdUsDfKxylp8eLSZeEVdYQQy2VhdctZ+ygGtTMV6K28pfDA==",
+                "key_id": "tm-log-2026-11",
+                "algorithm": "Ed25519",
+                "public_key": "DNMiBZRSqx4A0zfbs4S4D0qTVnox1cKca1cJ558xNTM="
+            },
+            "timestamp": "2026-11-28T04:32:34.510Z",
+            "tree_size": 10
+        }
+    }
+}

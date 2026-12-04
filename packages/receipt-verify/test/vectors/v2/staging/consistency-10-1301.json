@@ -1,0 +1,46 @@
+{
+    "ok": true,
+    "data": {
+        "first": 10,
+        "second": 1301,
+        "proof": [
+            "0x54542b5e578b5ce550b1e450b5dbfcdc2910c242a9775067b41b5771056ab375",
+            "0x1416f53f1fca5f6a528a09bc5b5ec184ab5c288af5e8540d36011abc82d9c0c9",
+            "0xdf80e96a2dd5c987be2040db3da5943969075700b3d31ba004d55dd1fc4ab629",
+            "0x3fad64383d5c3a8e0e318321eeaecbffa6beee09c63a3655087d7386b4ccfd7b",
+            "0x40ae6587e8c69f117866f7b86684524e08619d21e4d6511285d59f5f67d2c9e0",
+            "0x744c09880ac767336a02c48ddc3b7c9d7712419a75d4d4c2dad34dc750181865",
+            "0x171e0e71771108f7e0fa11846d5b364ebebc5b05b9ec848e5af16b6aaaf8d6fa",
+            "0x06472c50dcffe2db47d94adbad451c772b6380857c5c3b2d5c851ba1f1d25dad",
+            "0x8a9722b95bdfe6cfb2fb3fb8fdd1b2f275cfd83c4c0bd3783e92e8d25622ba96",
+            "0xb0f59643c8a1e379697b055dce4654e1e90625a7bbbde749551aa7330b8cba4b",
+            "0xdd36b95970ca5370b6fe88719ba5e563f6ac1198ff28234517a2fa29ff3f543d"
+        ],
+        "first_sth": {
+            "key_id": "tm-log-2026-11",
+            "log_id": "tunnelmind-log-v2-staging",
+            "root_hash": "0x4e6b792fcc187b66478e8486637c14760f94156ca289c494d5558d71079da1e3",
+            "signature": {
+                "value": "BsqpKXGz+rRx2mPVBHvYl+8/ZFcyV/4F2T5dHckpdUsDfKxylp8eLSZeEVdYQQy2VhdctZ+ygGtTMV6K28pfDA==",
+                "key_id": "tm-log-2026-11",
+                "algorithm": "Ed25519",
+                "public_key": "DNMiBZRSqx4A0zfbs4S4D0qTVnox1cKca1cJ558xNTM="
+            },
+            "timestamp": "2026-11-28T04:32:34.510Z",
+            "tree_size": 10
+        },
+        "second_sth": {
+            "key_id": "tm-log-2026-11",
+            "log_id": "tunnelmind-log-v2-staging",
+            "root_hash": "0xb8a3d7a2e0d8e8e478d874545e0d6e5191846e7f86f4a8628f9a406416bc41e3",
+            "signature": {
+                "value": "md1FAjfvSus+m22VkwerTsXJi692kymthVz3qgklIxdmnPNzcdzMLW0BODaXlaBI8kxSkD9RrbDbrEpR0OBXAw==",
+                "key_id": "tm-log-2026-11",
+                "algorithm": "Ed25519",
+                "public_key": "DNMiBZRSqx4A0zfbs4S4D0qTVnox1cKca1cJ558xNTM="
+            },
+            "timestamp": "2026-11-29T00:00:35.172Z",
+            "tree_size": 1301
+        }
+    }
+}

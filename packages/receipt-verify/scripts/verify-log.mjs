@@ -17,6 +17,7 @@
 //
 // Usage:
 //   node scripts/verify-log.mjs inclusion   <proof.json> [sth.json] (--key <public_key_b64> | --log-keys <doc.json> --receipt-key=<b64>) --receipt <receipt.json>
+//   node scripts/verify-log.mjs inclusion   <proof.json> [sth.json] --key <v2_log_key_b64> --receipt <receipt.json> --statement <statement> [--log-id <id>] [--statement-key=<b64>]
 //   node scripts/verify-log.mjs consistency <proof.json> <older_sth.json> <newer_sth.json> (--key <public_key_b64> | --log-keys <doc.json> --receipt-key=<b64>)
 //   node scripts/verify-log.mjs sth         <sth.json> <public_key_b64> [--receipt-key=<b64> [--allow-shared]]
 //   node scripts/verify-log.mjs sth         <sth.json> --log-keys <doc.json> --receipt-key=<b64>
@@ -58,6 +59,27 @@
 // stripped, matching the sequencer's `leaf = SHA-256(0x00 || JCS(receipt))`
 // (verdict receipts are logged with their self-verification triple) — the proof's
 // leaf_hash is ignored. Missing --key, --receipt or an STH exits 2.
+//
+// inclusion --statement (receipts log v2, ADR-052 D2, D7): the leaf is
+// SHA-256(0x00 || statement), the COSE_Sign1 statement's exact bytes, not
+// the receipt's. <statement> is the raw statement (a .cose file) or the JSON
+// answer of GET /v2/log/entries/{id} (its `statement`, standard base64).
+// The receipt must be the statement's payload: JCS(receipt) byte-equal to
+// it, or put back in the payload slot when the statement is detached (as
+// public reads serve it). A receipt that does not match makes `inclusion`
+// false (exit 1), as does a statement that is not one minimal, definite
+// COSE_Sign1 with an empty unprotected map. The proof may be v2's
+// (`inclusion_path`) or v1's (`audit_path`). --log-id makes the head's
+// signed log_id a check (`log_id` in the output). WITHOUT --statement-key
+// NO COSE signature and no header is checked: the run proves only that the
+// statement is in the log. --statement-key adds `statement_header` (exactly
+// ADR-052 D4's labels, alg -19, kid equal to the receipt's key_id) and
+// `statement_signature` (strict Ed25519 over the Sig_structure under that
+// key: S below L, canonical large-order R and A).
+// Output gains `payload_match` (attached), `payload_detached: true`
+// (information only), or `statement: false` (not a statement). Use the v2 log key document's key for --key
+// and the log_id you mean (staging: tunnelmind-log-v2-staging); a fetched
+// key document is not a pin, compare it with the keys you trust.
 //
 // inclusion / consistency --log-keys: for a log whose signing key was handed
 // over, give the key document instead of --key. Each head is then checked
@@ -181,6 +203,92 @@ export function verifySth(sth, publicKeyB64) {
   return edVerify(null, Buffer.from(jcs(body)), key, Buffer.from(signature.value, 'base64'));
 }
 
+// ── COSE_Sign1 statement — re-implemented, nothing imported ──────────────────
+// Just enough CBOR for the one shape ADR-052 D1 allows:
+//   d2 84 <bstr protected> a0 (<bstr payload> | f6) <bstr .size 64 signature>
+// Every head must be minimal and definite (D3), and nothing may follow.
+function readBstr(b, i) {
+  if (i >= b.length || (b[i] >> 5) !== 2) return null;
+  const ai = b[i] & 0x1f;
+  let n; let o;
+  if (ai < 24) { n = ai; o = i + 1; }
+  else if (ai === 24) { if (i + 2 > b.length) return null; n = b[i + 1]; o = i + 2; if (n < 24) return null; }
+  else if (ai === 25) { if (i + 3 > b.length) return null; n = b.readUInt16BE(i + 1); o = i + 3; if (n < 0x100) return null; }
+  else if (ai === 26) { if (i + 5 > b.length) return null; n = b.readUInt32BE(i + 1); o = i + 5; if (n < 0x10000) return null; }
+  else return null; // 8-byte lengths are never needed here; 31 is indefinite
+  if (o + n > b.length) return null;
+  return { value: b.subarray(o, o + n), end: o + n };
+}
+function bstrHead(n) {
+  if (n < 24) return Buffer.from([0x40 | n]);
+  if (n < 0x100) return Buffer.from([0x58, n]);
+  if (n < 0x10000) { const h = Buffer.alloc(3); h[0] = 0x59; h.writeUInt16BE(n, 1); return h; }
+  const h = Buffer.alloc(5); h[0] = 0x5a; h.writeUInt32BE(n, 1); return h;
+}
+const bstr = (v) => Buffer.concat([bstrHead(v.length), v]);
+/** { protected, payload (null when detached), signature } or null. */
+export function parseStatement(b) {
+  if (!Buffer.isBuffer(b) || b.length < 4 || b[0] !== 0xd2 || b[1] !== 0x84) return null;
+  const prot = readBstr(b, 2);
+  if (!prot || b[prot.end] !== 0xa0) return null;
+  let i = prot.end + 1;
+  let payload = null;
+  if (b[i] === 0xf6) i += 1;
+  else { const p = readBstr(b, i); if (!p) return null; payload = p.value; i = p.end; }
+  const sig = readBstr(b, i);
+  if (!sig || sig.value.length !== 64 || sig.end !== b.length) return null;
+  return { protected: prot.value, payload, signature: sig.value };
+}
+/** The statement's bytes with `payload` in the payload slot. */
+export function attachPayload(st, payload) {
+  return Buffer.concat([Buffer.from([0xd2, 0x84]), bstr(st.protected), Buffer.from([0xa0]), bstr(payload), bstr(st.signature)]);
+}
+/** RFC 9052 §4.4 Sig_structure: ["Signature1", protected, h'', payload]. */
+export function sigStructure(st, payload) {
+  return Buffer.concat([Buffer.from([0x84, 0x6a]), Buffer.from('Signature1'), bstr(st.protected), Buffer.from([0x40]), bstr(payload)]);
+}
+// A text or byte string with a minimal head (major 3 or 2) at b[i].
+function readStr(b, i, major) {
+  if (i >= b.length || (b[i] >> 5) !== major) return null;
+  const copy = Buffer.from(b); copy[i] = (copy[i] & 0x1f) | 0x40; // read as a bstr
+  return readBstr(copy, i);
+}
+/** The protected header ADR-052 D4 allows, exactly and minimally encoded:
+ *  {1: -19, 3: cty, 4: kid, 15: {1: iss, 2: sub}}, nothing else. Returns
+ *  { cty, kid, iss, sub } or null. */
+export function parseProtected(p) {
+  const td = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  try {
+    if (p.length < 4 || p[0] !== 0xa4 || p[1] !== 0x01 || p[2] !== 0x32 || p[3] !== 0x03) return null; // alg -19
+    const cty = readStr(p, 4, 3); if (!cty || p[cty.end] !== 0x04) return null;
+    const kid = readStr(p, cty.end + 1, 2); if (!kid || p[kid.end] !== 0x0f || p[kid.end + 1] !== 0xa2 || p[kid.end + 2] !== 0x01) return null;
+    const iss = readStr(p, kid.end + 3, 3); if (!iss || p[iss.end] !== 0x02) return null;
+    const sub = readStr(p, iss.end + 1, 3); if (!sub || sub.end !== p.length) return null;
+    return { cty: td.decode(cty.value), kid: td.decode(kid.value), iss: td.decode(iss.value), sub: td.decode(sub.value) };
+  } catch { return null; }
+}
+// Strict Ed25519 (ADR-052 D7), re-implemented: S below L, R and A canonical
+// (y < p) and not of small order, then node:crypto's cofactorless verify.
+const ED_L = (1n << 252n) + 27742317777372353535851937790883648493n;
+const ED_P = (1n << 255n) - 19n;
+const ED_SMALL = ['0100000000000000000000000000000000000000000000000000000000000000',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a'];
+const leNum = (b) => BigInt('0x' + (Buffer.from(b).reverse().toString('hex') || '0'));
+const pointOk = (b) => { const m = Buffer.from(b); m[31] &= 0x7f; return leNum(m) < ED_P && !ED_SMALL.includes(m.toString('hex')); };
+export function edVerifyStrict(publicKeyB64, sig, msg) {
+  try {
+    if (!isB64(publicKeyB64)) return false;
+    const raw = Buffer.from(publicKeyB64, 'base64');
+    if (raw.length !== 32 || sig.length !== 64) return false;
+    if (!pointOk(raw) || !pointOk(sig.subarray(0, 32)) || !(leNum(sig.subarray(32)) < ED_L)) return false;
+    const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]);
+    return edVerify(null, msg, createPublicKey({ key: spki, format: 'der', type: 'spki' }), sig);
+  } catch { return false; }
+}
+
 // ── key document — re-implemented, nothing imported ──────────────────────────
 // checkLogKeys and checkSthKey are the Data API's functions: same reason
 // strings, same order of checks (first failure wins). Two differences, both
@@ -265,7 +373,7 @@ export function checkSthKey(sth, doc, receiptKeyB64) {
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────────────
-const USAGE = 'usage: verify-log.mjs inclusion <proof.json> [sth.json] (--key <b64> | --log-keys <doc.json> --receipt-key=<b64>) --receipt <receipt.json>'
+const USAGE = 'usage: verify-log.mjs inclusion <proof.json> [sth.json] (--key <b64> | --log-keys <doc.json> --receipt-key=<b64>) --receipt <receipt.json> [--statement <file> [--log-id <id>] [--statement-key=<b64>]] (no COSE signature or header is checked without --statement-key)'
   + ' | consistency <proof.json> <older_sth.json> <newer_sth.json> (--key <b64> | --log-keys <doc.json> --receipt-key=<b64>)'
   + ' | sth <sth.json> <public_key_b64> [--receipt-key=<b64> [--allow-shared]]'
   + ' | sth <sth.json> --log-keys <doc.json> --receipt-key=<b64> | handover <doc.json> --receipt-key=<b64>'
@@ -279,6 +387,7 @@ function main() {
         key: { type: 'string' }, receipt: { type: 'string' },
         'receipt-key': { type: 'string' }, 'allow-shared': { type: 'boolean' },
         'log-keys': { type: 'string' },
+        statement: { type: 'string' }, 'statement-key': { type: 'string' }, 'log-id': { type: 'string' },
       },
       allowPositionals: true,
     }));
@@ -303,16 +412,44 @@ function main() {
     // Accept a bare receipt, a { receipt }, or a /v1/verdict-style response.
     let receipt = unwrap(load(values.receipt));
     if (receipt.receipt) receipt = receipt.receipt;
-    const okIncl = verifyInclusion({
-      leafIndex: p.leaf_index, treeSize: p.tree_size,
-      leaf: leafHash(Buffer.from(jcs(receipt))), path: p.audit_path.map(unhex), root: unhex(p.root_hash),
+    const receiptBytes = Buffer.from(jcs(receipt));
+    let leaf = leafHash(receiptBytes);
+    let extra = {};
+    if (values.statement !== undefined) {
+      // v2: the leaf is the statement; the receipt must be its payload.
+      const raw = readFileSync(values.statement);
+      let bytes = raw;
+      if (raw[0] !== 0xd2) {
+        const j = unwrap(JSON.parse(raw.toString('utf8')));
+        bytes = isB64(j?.statement) ? Buffer.from(j.statement, 'base64') : Buffer.alloc(0);
+      }
+      const st = parseStatement(bytes);
+      // A detached statement takes the receipt as its payload (the leaf then
+      // proves the match); an attached one must already carry exactly it.
+      const match = !!st && (st.payload === null || eq(st.payload, receiptBytes));
+      leaf = match ? leafHash(attachPayload(st, receiptBytes)) : null;
+      extra = !st ? { statement: false } : st.payload === null ? { payload_detached: true } : { payload_match: match };
+      if (values['statement-key'] !== undefined) {
+        // Header first (D4 allow-list, alg -19, kid = the receipt's key_id),
+        // then the signature as strict Ed25519.
+        const h = st ? parseProtected(st.protected) : null;
+        extra.statement_header = !!h && h.kid === receipt?.signature?.key_id;
+        extra.statement_signature = match && extra.statement_header && edVerifyStrict(values['statement-key'], st.signature, sigStructure(st, receiptBytes));
+      }
+    }
+    const path = (p.inclusion_path ?? p.audit_path ?? []).map(unhex);
+    const okIncl = leaf !== null && verifyInclusion({
+      leafIndex: p.leaf_index, treeSize: p.tree_size, leaf, path, root: unhex(p.root_hash),
     });
+    if (values['log-id'] !== undefined) extra.log_id = sth.log_id === values['log-id'];
     // Only the head-signature step differs by mode; the head must match the proof either way.
     const reason = docMode ? checkSthKey(sth, unwrap(load(values['log-keys'])), values['receipt-key']) : null;
     const okSig = (docMode ? reason === null : verifySth(sth, values.key))
       && sth.root_hash === p.root_hash && sth.tree_size === p.tree_size;
-    console.log(JSON.stringify({ inclusion: okIncl, sth_signature: okSig, ...(docMode && { reason }) }));
-    process.exit(okIncl && okSig ? 0 : 1);
+    console.log(JSON.stringify({ inclusion: okIncl, sth_signature: okSig, ...extra, ...(docMode && { reason }) }));
+    // payload_detached is information; every other extra field is a check.
+    const checks = Object.entries(extra).filter(([k]) => k !== 'payload_detached').map(([, v]) => v);
+    process.exit(okIncl && okSig && checks.every((v) => v === true) ? 0 : 1);
   }
   if (mode === 'consistency') {
     // The roots come from the two STHs, each verified under the pinned --key

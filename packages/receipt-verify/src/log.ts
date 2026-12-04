@@ -657,6 +657,41 @@ async function readCapped(r: Response, max: number): Promise<string> {
   return new TextDecoder('utf-8', { fatal: true }).decode(all);
 }
 
+/** GET `u` once and read at most `maxBytes` of its body as UTF-8 text:
+ *  [status, text]. No redirects (`redirect: 'manual'`; a 3xx comes back as
+ *  its status, which every caller refuses): the https and no-userinfo checks
+ *  cover this URL only, and a 3xx could carry an id anywhere. 'manual', not
+ *  'error': Cloudflare Workers accept only 'follow' or 'manual' and throw on
+ *  'error' (round 4, R4-1). A custom fetcher must honour init.redirect. The
+ *  fetcher gets an AbortSignal; one that ignores it is raced, so the call
+ *  still ends after `timeoutMs`. Throws an Error on network failure,
+ *  timeout or an oversized body. Internal: shared by the v1 proof fetch and
+ *  the v2 entry and lookup fetches (log-v2.ts); not re-exported. */
+export async function fetchTextNoRedirect(
+  u: URL,
+  opts: { fetcher?: typeof fetch; timeoutMs?: number; maxBytes: number },
+): Promise<[number, string]> {
+  const where = `${u.origin}${u.pathname}`;
+  const f = opts.fetcher ?? fetch;
+  const ms = opts.timeoutMs ?? DEFAULT_LOG_PROOF_TIMEOUT_MS;
+  const ac = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { ac.abort(); reject(new Error(`no answer from ${where} in ${ms} ms`)); }, ms);
+  });
+  try {
+    return await Promise.race([
+      (async (): Promise<[number, string]> => {
+        const r = await f(u.toString(), { signal: ac.signal, redirect: 'manual' });
+        return [r.status, await readCapped(r, opts.maxBytes)];
+      })(),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Fetch the inclusion proof for `receiptId` against the latest signed tree
  *  head (the response carries that head as `proof.sth`). Never throws
  *  anything but LogProofUnavailable: on a bad id or url, a network failure,
@@ -683,35 +718,14 @@ export async function fetchInclusionProof(receiptId: unknown, opts: FetchProofOp
     throw new LogProofUnavailable('logProofUrl must be https with no user name or password', 'unavailable');
   }
   u.searchParams.set('receipt_id', receiptId);
-  const where = `${u.origin}${u.pathname}`;
-  const f = opts.fetcher ?? fetch;
-  const ms = opts.timeoutMs ?? DEFAULT_LOG_PROOF_TIMEOUT_MS;
-  const ac = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { ac.abort(); reject(new Error(`no answer from ${where} in ${ms} ms`)); }, ms);
-  });
   let status: number;
   let text: string;
   try {
-    [status, text] = await Promise.race([
-      (async (): Promise<[number, string]> => {
-        // No redirects: the https and no-userinfo checks cover this URL
-        // only, and a 3xx could carry the receipt id anywhere. 'manual', not
-        // 'error': Cloudflare Workers accept only 'follow' or 'manual' and
-        // throw on 'error' (round 4, R4-1). With 'manual' a 3xx comes back as
-        // its status (0 for an opaque redirect in a browser) and is refused
-        // by the 2xx check below. A custom fetcher must honour init.redirect.
-        const r = await f(u.toString(), { signal: ac.signal, redirect: 'manual' });
-        return [r.status, await readCapped(r, MAX_LOG_PROOF_BYTES)];
-      })(),
-      timeout,
-    ]);
+    [status, text] = await fetchTextNoRedirect(u, { fetcher: opts.fetcher, timeoutMs: opts.timeoutMs, maxBytes: MAX_LOG_PROOF_BYTES });
   } catch (e) {
     throw new LogProofUnavailable(e instanceof Error ? e.message : String(e), 'unavailable');
-  } finally {
-    clearTimeout(timer);
   }
+  const where = `${u.origin}${u.pathname}`;
   let j: unknown;
   try { j = JSON.parse(text); } catch { j = undefined; }
   const why = isObj(j) && typeof j.error === 'string' ? j.error : '';

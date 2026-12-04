@@ -1,0 +1,56 @@
+{
+  "ok": true,
+  "data": {
+    "entry_id": "727c5a2510ac6ba0440ca4f6d9f98a89aa9ed0dae711b6bb89f684f4f60f594a",
+    "iss": "https://test.tunnelmind.invalid/receipts",
+    "kid": "test-receipt-2026-11",
+    "sub": "lens:scry:example.test",
+    "statement": "0oRYiKQBMgN4J2FwcGxpY2F0aW9uL3ZuZC50dW5uZWxtaW5kLnJlY2VpcHQranNvbgRUdGVzdC1yZWNlaXB0LTIwMjYtMTEPogF4KGh0dHBzOi8vdGVzdC50dW5uZWxtaW5kLmludmFsaWQvcmVjZWlwdHMCdmxlbnM6c2NyeTpleGFtcGxlLnRlc3Sg9lhAzLV4VqHXV7LjVmDLQmv3j2Fw0IBAcKCUGuIc4Lmbls2sA/rEaeQbodx7h8VNUZviRd4PgP6xapnoXrEwRHZxCQ==",
+    "payload_detached": true,
+    "leaf_index": 4,
+    "tree_size": 7,
+    "leaf_hash": "0xd39f692811b3f2aea10622a0b2a35bf7d02a18753ce6fb2cc53a7b2239bd124e",
+    "inclusion_path": [
+      "0x30b40c56a021db9e5d68757ee07a6fb1d805006f076fbce3f5b3d995aa571072",
+      "0xf1e5c7143dd7f8a19c5fa2996488017def98c7d8ea9fb75b1abdeb0812d7e8d8",
+      "0xf8e262fb957c250baeda82a638d67d5f69954e991ff39d408d68d35b56bab2db"
+    ],
+    "root_hash": "0xaf207c019340211f748913a9a0cfd6961366ff42123e74164751c081cb20f05d",
+    "sth": {
+      "key_id": "tm-log-2026-11",
+      "log_id": "tunnelmind-receipts-log-test-v2",
+      "root_hash": "0xaf207c019340211f748913a9a0cfd6961366ff42123e74164751c081cb20f05d",
+      "timestamp": "2026-11-29T00:00:09.000Z",
+      "tree_size": 7,
+      "signature": {
+        "algorithm": "Ed25519",
+        "key_id": "tm-log-2026-11",
+        "public_key": "1p3X2Ya3hzQOvhEG6qBWyYrM+ymeijllkZ6fZpQDDOY=",
+        "value": "Vq/MsKZWfF2hG2VBV4GZ0AVYVTb8rkSlHZ/pY/FjsTOLtPIHL/vxw/I1BCjWs+2Zwjb/8+fhMybZfvVbZTJ8Bw=="
+      }
+    },
+    "earliest_sth": {
+      "key_id": "tm-log-2026-11",
+      "log_id": "tunnelmind-receipts-log-test-v2",
+      "root_hash": "0xdabb7241f01005e82f5177209234abca0c6b0a9e9c44f44299e32bee567c01eb",
+      "timestamp": "2026-11-29T00:00:02.000Z",
+      "tree_size": 5,
+      "signature": {
+        "algorithm": "Ed25519",
+        "key_id": "tm-log-2026-11",
+        "public_key": "1p3X2Ya3hzQOvhEG6qBWyYrM+ymeijllkZ6fZpQDDOY=",
+        "value": "vMmShRgtL0loj3LflR98Clysavmj8opttxZ+PJf6mx/BCpBFe2eSFZfEEr5wy1dw4jgo7QnV+9l6Ec8EEs2NCw=="
+      }
+    },
+    "consistency": {
+      "first": 5,
+      "second": 7,
+      "proof": [
+        "0xd39f692811b3f2aea10622a0b2a35bf7d02a18753ce6fb2cc53a7b2239bd124e",
+        "0x30b40c56a021db9e5d68757ee07a6fb1d805006f076fbce3f5b3d995aa571072",
+        "0xf1e5c7143dd7f8a19c5fa2996488017def98c7d8ea9fb75b1abdeb0812d7e8d8",
+        "0xf8e262fb957c250baeda82a638d67d5f69954e991ff39d408d68d35b56bab2db"
+      ]
+    }
+  }
+}
