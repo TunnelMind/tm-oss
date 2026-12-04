@@ -120,8 +120,11 @@ export async function verifyReceipt(receipt, { keys = PINNED_KEY_BUNDLE, logKey,
   //    full JS-safe-integer check, envelope included.
   const sig = receipt.signature;
   const { self_verification: _sv, ...envelope } = receipt;
+  // A payload too deep to walk has no known form: check 1 then applies the full
+  // number rule, and check 5 fails rather than guess the form.
   let legacy = false;
-  try { legacy = hasNonInteger(receipt.payload); } catch { /* unreadable payload: checks 2 and 5 report it */ }
+  let walked = true;
+  try { legacy = hasNonInteger(receipt.payload); } catch { walked = false; }
   const env = await verifyEnvelope(envelope, { keys, requireInclusion: false, unsafeSkipRevocations: true, unsafeSkipStrengthCeiling: true, unsafeAllowNonIntegers: legacy });
   const sigErrors = env.errors.filter((e) => !e.startsWith('payload'));
   add('receipt_signature', sigErrors.length === 0, sigErrors.length ? sigErrors.join('; ') : `key_id=${sig.key_id}`);
@@ -215,18 +218,23 @@ export async function verifyReceipt(receipt, { keys = PINNED_KEY_BUNDLE, logKey,
     };
     const conductRaw = payload.conduct && payload.conduct.available !== false ? payload.conduct : null;
     // reconcile() iterates claim.roots and canonicalize() refuses a lone
-    // surrogate: a payload shaped to throw is a failed check, not a crash.
+    // surrogate: a payload shaped to throw is a failed check, not a crash. A
+    // payload too deep for the form switch is not re-derived in either form:
+    // reading it as the new form would let a float conduct beside a string
+    // reconciliation (a mix of forms) re-derive.
     let okRd = false;
-    let rdDetail;
-    try {
-      const conduct = legacy ? conductRaw : decodeConduct(conductRaw);
-      rdDetail = conductNumberError(conduct);
-      if (rdDetail === null) {
-        const rederived = reconcile(claimSide, conduct);
-        okRd = sameCanonical(legacy ? rederived : encodeNumbers(rederived), payload.reconciliation);
-        rdDetail = okRd ? `verdict.tier=${rederived.verdict.tier}` : 'reconcile() differs from published';
-      }
-    } catch (e) { rdDetail = e.message; }
+    let rdDetail = 'payload too deep to read';
+    if (walked) {
+      try {
+        const conduct = legacy ? conductRaw : decodeConduct(conductRaw);
+        rdDetail = conductNumberError(conduct);
+        if (rdDetail === null) {
+          const rederived = reconcile(claimSide, conduct);
+          okRd = sameCanonical(legacy ? rederived : encodeNumbers(rederived), payload.reconciliation);
+          rdDetail = okRd ? `verdict.tier=${rederived.verdict.tier}` : 'reconcile() differs from published';
+        }
+      } catch (e) { rdDetail = e.message; }
+    }
     add('verdict_rederivation', okRd, rdDetail);
   } else {
     add('verdict_rederivation', false, 'payload.claim / payload.reconciliation missing');

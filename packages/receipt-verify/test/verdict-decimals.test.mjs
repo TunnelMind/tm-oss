@@ -146,3 +146,23 @@ test('a null or absent conduct number still verifies in either form', async () =
     }
   }
 });
+
+// Fable second review 2026-12-04, N-a: when the form switch cannot walk the
+// payload (too deep), the verdict is not re-derived in either form. Before, the
+// payload was read as the new form, so a float conduct beside a string-form
+// reconciliation (a mix of forms, refused at any readable depth) re-derived.
+test('a payload too deep to walk fails re-derivation, never read as new form', async () => {
+  const { receipt, keys } = await makeVerdict(stringPayload);
+  // Control: the same mix at a readable depth fails as a mix.
+  const mix = { ...stringPayload, conduct: floatPayload.conduct };
+  assert.equal(check(await verifyReceipt({ ...receipt, payload: mix }, { keys }), 'verdict_rederivation').pass, false);
+  let deep = 1;
+  for (let i = 0; i < 20000; i++) deep = [deep];
+  // `deep` first: the walk stops at the first float it meets, so it must reach
+  // the deep part before the float conduct to overflow.
+  const r = await verifyReceipt({ ...receipt, payload: { deep, ...mix } }, { keys });
+  const rd = check(r, 'verdict_rederivation');
+  assert.equal(r.ok, false);
+  assert.equal(rd.pass, false, JSON.stringify(rd));
+  assert.equal(rd.detail, 'payload too deep to read');
+});
