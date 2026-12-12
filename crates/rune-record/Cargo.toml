@@ -17,7 +17,7 @@ ring = "0.17"
 anyhow = "1"
 hex = "0.4"
 base64 = "0.22"
-toml = { version = "0.8", optional = true }
+toml = { version = "1.2", optional = true }
 time = "0.3"
 uuid = { version = "1", features = ["v7"] }
 
