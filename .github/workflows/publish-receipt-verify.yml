@@ -19,28 +19,47 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # npm's Trusted Publisher for this package names this environment (RELEASING.md). Josh is its
+    # required reviewer and it admits only `<package>@*` release tags, so no publish runs without his click.
+    environment: npm-publish
     defaults:
       run:
         working-directory: packages/receipt-verify
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        # Full history so the main-ancestor check below can see origin/main. No token is left in
+        # .git/config: nothing after checkout needs to push.
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
+      # Runs on workflow_dispatch too: a manual run must start on this package's release tag,
+      # never on a branch or another package's tag (ref_name is then not a matching tag).
       - name: Tag matches package.json version
-        if: github.event_name == 'push'
         env:
           TAG: ${{ github.ref_name }}
         run: |
           want="receipt-verify@$(node -p 'require("./package.json").version')"
           [ "$TAG" = "$want" ] || { echo "tag $TAG does not match $want"; exit 1; }
+      # Refuse unless the tagged commit is on main (RELEASING.md: a release tag goes on a commit
+      # of main). This catches a tag put on the wrong commit. A tag pushed on purpose on a branch
+      # commit runs that commit's copy of this file, edits included, so the real control is the
+      # `*@*` tag ruleset in RELEASING.md "Before C".
+      # The full ref, never `origin/main`: git resolves a short name in refs/tags/ first, so a tag
+      # named `origin/main` on a branch commit would pass (tools/ci/publish-ancestor-test.sh).
+      - name: Tagged commit is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main \
+            || { echo "commit $GITHUB_SHA is not on main"; exit 1; }
       - name: Use OIDC-capable npm
         run: npm install -g npm@11.21.1
       # Never publish an untested tarball: the tests import from dist/, so build first.
       - name: Install, build, test
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run build
           npm test
       - name: Publish @tunnelmindai/receipt-verify

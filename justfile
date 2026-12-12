@@ -66,6 +66,7 @@ lint-root:
 [private]
 test-root:
     tools/ci/gate-test.sh
+    tools/ci/publish-ancestor-test.sh
     @ps=$({{mono}} projects); for p in $ps; do \
       [[ " {{no_tests}} " == *" $p "* ]] || just --show "test-$p" >/dev/null 2>&1 || { echo "project $p has no test-$p recipe"; exit 1; }; \
     done

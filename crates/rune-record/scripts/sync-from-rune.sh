@@ -14,8 +14,9 @@
 #   a sha256 of every mirrored file.
 #
 # rune-mirror.patch holds the public repo's few needs, against rune's files:
-#   the `manifest` feature gate, repo-local paths for the receipt vectors and
-#   the manifest fixture, and conformance.rs's TM_REQUIRE_JS_INTEROP skip().
+#   the `manifest` feature gate and repo-local paths for the receipt vectors and
+#   the manifest fixture. (conformance.rs's TM_REQUIRE_JS_INTEROP skip() was a
+#   fourth until rune#8 carried it upstream; dropped at the f51d24b sync.)
 #   If a hunk stops applying, sync fails: refresh the patch by hand
 #   (diff -u rune's file against the wanted one) and sync again.
 #
