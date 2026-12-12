@@ -29,12 +29,21 @@ One tag per package release: **`<package>@<version>`**.
 |---|---|---|---|
 | `receipt-verify@*` | `.github/workflows/publish-receipt-verify.yml` | `@tunnelmindai/receipt-verify` | `npm-publish` |
 | `atap@*` | `.github/workflows/publish-atap.yml` | `@tunnelmindai/atap` | `npm-publish` |
-| `checks@*` | `.github/workflows/publish-checks.yml` (arrives with the `checks` move, below) | `@tunnelmindai/checks` | `npm-publish` |
+| `checks@*` | `.github/workflows/publish-checks.yml`, which arrives when `checks` moves here from the private `tm` | `@tunnelmindai/checks` | `npm-publish` |
 | `eat@*` | none yet | `@tunnelmindai/eat` (0.1.0-draft, not on npm) | – |
 
 Each workflow builds and tests before `npm publish --access public --provenance`, on a
 GitHub-hosted runner only. npm's trusted publishing does not take self-hosted runners, and
 provenance needs a public repo.
+
+## `checks` moves here (decided 2026-12-12)
+
+`@tunnelmindai/checks` is an Apache-2.0 public npm package, but its source sits in the private
+monorepo `tm` (`packages/checks`). From there it cannot get npm provenance (that needs a public
+repo). Its `tm` workflow also runs on `TM_RUNNER` (self-hosted), which npm trusted publishing does
+not take. So its next release comes from `tm-oss/packages/checks`, and the `checks` row of setup B
+below waits for that move. The move makes the package's private history (8 commits) public, so it
+waits on Josh's yes. Until then `tm`'s `publish-checks.yml` stays disabled.
 
 ## One-time setup Josh does (npm trusted publishers)
 
