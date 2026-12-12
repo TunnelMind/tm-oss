@@ -1,0 +1,57 @@
+{
+  "registry": "ATAP v0.1 application profiles",
+  "standard": "https://tunnelmind.ai/atap/standard",
+  "published_at": "https://tunnelmind.ai/atap/profiles",
+  "source": "https://github.com/TunnelMind/atap/tree/main/profiles",
+  "profiles": [
+    {
+      "id": "sigil:media_buyer:v1",
+      "title": "Programmatic media-buyer agent",
+      "maintainer": "TunnelMind (via Sigil)",
+      "status": "reference",
+      "path": "profiles/sigil-media-buyer-v1",
+      "atap_version": "0.1",
+      "summary": "Witness vocabulary for AI agents that buy programmatic advertising — bid lifecycle, budget movement, Sigil supply-path verification, and constraint-violation detection."
+    },
+    {
+      "id": "tunnelmind:code_crew:v1",
+      "title": "Software-change agent crew",
+      "maintainer": "TunnelMind",
+      "status": "draft",
+      "path": "profiles/tunnelmind-code-crew-v1",
+      "atap_version": "0.1",
+      "summary": "Witness vocabulary for a crew of role agents changing software under review — task claims, commits, verify runs, QA and review verdicts, owner approvals, merges and deploys, each with an evidence tier."
+    },
+    {
+      "id": "tunnelmind:crew_ops:v1",
+      "title": "Agent crew operations",
+      "maintainer": "TunnelMind",
+      "status": "draft",
+      "path": "profiles/tunnelmind-crew-ops-v1",
+      "atap_version": "0.1",
+      "summary": "Witness vocabulary for an agent crew's own operations on one host — autonomy-rail decisions, owner ratifications and idea-intake decisions, each with an evidence tier."
+    },
+    {
+      "id": "tunnelmind:agent_tools:v1",
+      "title": "General agent tool and model calls",
+      "maintainer": "TunnelMind",
+      "status": "draft",
+      "path": "profiles/tunnelmind-agent-tools-v1",
+      "atap_version": "0.1",
+      "summary": "Witness vocabulary for any agent's sessions, tool calls, model calls, handoffs and human decisions — names as identifiers, prompts and results as sha256 only, each with an evidence tier."
+    },
+    {
+      "id": "tunnelmind:data_model:v1",
+      "title": "Semantic data models as code",
+      "maintainer": "TunnelMind",
+      "status": "draft",
+      "path": "profiles/tunnelmind-data-model-v1",
+      "atap_version": "0.1",
+      "summary": "Witness vocabulary for one semantic model lineage — drafts from hashed inputs, pinned schemas, four correctness gates on pinned fixtures, publication, and signed accuracy assessments by agents and people with re-runs and resolutions, each with an evidence tier."
+    }
+  ],
+  "reserved": [
+    { "id": "sigil:ecommerce_buyer:v1", "maintainer": "TBD" },
+    { "id": "sigil:data_broker:v1", "maintainer": "TBD" }
+  ]
+}

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+.env
+.env.local
+*.log
+
+# generated knowledge graph — rebuilt by /understand, never committed
+.understand-anything/
+
+# the viewer's one-file build is committed so users can download it
+!viewer/dist/
