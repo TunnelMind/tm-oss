@@ -1,6 +1,7 @@
 # Review routing per folder (plan §6).
 *                              @xo2kx
 /packages/receipt-verify/      @xo2kx
+/packages/otel-exporter/       @xo2kx
 /packages/atap/                @xo2kx
 /crates/rune-record/           @xo2kx
 /crates/wx-receipt-verify/     @xo2kx

@@ -1,0 +1,91 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          { "key": "service.name", "value": { "stringValue": "thermograph" } },
+          { "key": "service.version", "value": { "stringValue": "0.1.0" } },
+          { "key": "deployment.environment.name", "value": { "stringValue": "paper" } }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": { "name": "tm-weather", "version": "0.1.0" },
+          "spans": [
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "00f067aa0ba902b7",
+              "name": "invoke_agent Thermograph",
+              "kind": 1,
+              "startTimeUnixNano": "1764331200000000000",
+              "endTimeUnixNano": "1764331201500000000",
+              "attributes": [
+                { "key": "gen_ai.operation.name", "value": { "stringValue": "invoke_agent" } },
+                { "key": "gen_ai.provider.name", "value": { "stringValue": "tunnelmind" } },
+                { "key": "gen_ai.agent.name", "value": { "stringValue": "Thermograph" } },
+                { "key": "gen_ai.agent.id", "value": { "stringValue": "thermograph" } },
+                { "key": "gen_ai.request.model", "value": { "stringValue": "nbm-station-v1" } },
+                { "key": "gen_ai.response.model", "value": { "stringValue": "nbm-station-v1" } },
+                { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "42" } },
+                { "key": "gen_ai.usage.output_tokens", "value": { "intValue": "17" } },
+                { "key": "gen_ai.input.messages", "value": { "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Forecast KMDW high for 2025-11-28\"}]}]" } },
+                { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"KMDW high 12.3 C\"}]}]" } }
+              ],
+              "status": { "code": 1 }
+            },
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "b7ad6b7169203331",
+              "parentSpanId": "00f067aa0ba902b7",
+              "name": "execute_tool fetch_nbm_forecast",
+              "kind": 1,
+              "startTimeUnixNano": "1764331200100000000",
+              "endTimeUnixNano": "1764331200900000000",
+              "attributes": [
+                { "key": "gen_ai.operation.name", "value": { "stringValue": "execute_tool" } },
+                { "key": "gen_ai.tool.name", "value": { "stringValue": "fetch_nbm_forecast" } },
+                { "key": "gen_ai.tool.call.id", "value": { "stringValue": "call-nbm-1" } },
+                { "key": "gen_ai.tool.type", "value": { "stringValue": "function" } },
+                { "key": "gen_ai.tool.call.arguments", "value": { "stringValue": "{\"station\":\"KMDW\",\"date\":\"2025-11-28\"}" } },
+                { "key": "gen_ai.tool.call.result", "value": { "stringValue": "{\"tmax_c\":12.3}" } }
+              ],
+              "status": { "code": 1 }
+            },
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "c89f2a53a1f24b42",
+              "parentSpanId": "00f067aa0ba902b7",
+              "name": "execute_tool score_brier",
+              "kind": 1,
+              "startTimeUnixNano": "1764331201000000000",
+              "endTimeUnixNano": "1764331201200000000",
+              "attributes": [
+                { "key": "gen_ai.operation.name", "value": { "stringValue": "execute_tool" } },
+                { "key": "gen_ai.tool.name", "value": { "stringValue": "score_brier" } },
+                { "key": "gen_ai.tool.call.id", "value": { "stringValue": "call-brier-1" } },
+                { "key": "gen_ai.tool.type", "value": { "stringValue": "function" } },
+                { "key": "gen_ai.tool.call.arguments", "value": { "stringValue": "{\"samples\":24}" } },
+                { "key": "gen_ai.tool.call.result", "value": { "stringValue": "{\"brier\":0.355}" } }
+              ],
+              "status": { "code": 1 }
+            },
+            {
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanId": "d90e3b64b2035c53",
+              "parentSpanId": "b7ad6b7169203331",
+              "name": "GET nomads.ncep.noaa.gov",
+              "kind": 3,
+              "startTimeUnixNano": "1764331200100000000",
+              "endTimeUnixNano": "1764331200150000000",
+              "attributes": [
+                { "key": "http.request.method", "value": { "stringValue": "GET" } },
+                { "key": "server.address", "value": { "stringValue": "nomads.ncep.noaa.gov" } }
+              ],
+              "status": { "code": 1 }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

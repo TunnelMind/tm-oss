@@ -11,6 +11,8 @@ root:
   - 'pyproject.toml'
 receipt-verify:
   - 'packages/receipt-verify/**'
+otel-exporter:
+  - 'packages/otel-exporter/**'
 atap:
   - 'packages/atap/**'
 rune-record:
