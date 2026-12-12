@@ -383,6 +383,103 @@ const USAGE = 'usage: verify-log.mjs inclusion <proof.json> [sth.json] (--key <b
   + ' | sth <sth.json> --log-keys <doc.json> --receipt-key=<b64> | handover <doc.json> --receipt-key=<b64>'
   + " (use the '=' form: a key starting with '-' is refused otherwise)";
 
+// ── strict JSON input (same reader as data-api scripts/verify-store.mjs) ────
+// Strict UTF-8: an invalid byte is an error, not U+FFFD, and a BOM is kept,
+// so the JSON scanner refuses it as a stricter reader would.
+const strictUtf8 = (bytes, what) => {
+  try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
+  catch { throw new Error(`${what}: not UTF-8`); }
+};
+
+// JSON.parse keeps the last of two members with one name, so
+// `"row":{edited},"row":{honest}` verifies while a reader that keeps the first
+// shows the edited row. Every document this verifier reads from a caller is
+// scanned first: a duplicate member name, after unescaping, at any depth is
+// refused. The scan checks the JSON grammar and builds nothing; JSON.parse
+// builds the value once the scan has passed. A number literal that JSON.parse
+// reads as Infinity (`1e999`, `-1e400`) is refused: it is valid JSON grammar,
+// but no JCS row holds it.
+class JsonRefusal extends Error {}
+const MAX_JSON_DEPTH = 256;
+const JSON_NUM = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+const JSON_LIT = /true|false|null/y;
+function strictJson(source, what) {
+  const s = String(source);
+  let i = 0;
+  const bad = (m) => { throw new Error(`${what}: not JSON (${m} at offset ${i})`); };
+  const ws = () => { while (i < s.length && (s[i] === ' ' || s[i] === '\t' || s[i] === '\n' || s[i] === '\r')) i++; };
+  const sticky = (re) => { re.lastIndex = i; return re.test(s) ? (i = re.lastIndex, true) : false; };
+  const str = () => {
+    const start = i++;
+    for (;;) {
+      if (i >= s.length) bad('unterminated string');
+      const c = s.charCodeAt(i);
+      if (c === 0x22) return s.slice(start, ++i);
+      if (c < 0x20) bad('control character in a string');
+      if (c !== 0x5c) { i++; continue; }
+      const e = s[i + 1];
+      if (e !== undefined && '"\\/bfnrt'.includes(e)) i += 2;
+      else if (e === 'u' && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 2, i + 6))) i += 6;
+      else bad('bad escape');
+    }
+  };
+  const value = (depth, path) => {
+    if (depth > MAX_JSON_DEPTH) bad('nested too deep');
+    ws();
+    const c = s[i];
+    if (c === '{') {
+      i++;
+      const names = new Set();
+      ws();
+      if (s[i] === '}') { i++; return; }
+      for (;;) {
+        ws();
+        if (s[i] !== '"') bad('expected a member name');
+        const name = JSON.parse(str());
+        if (names.has(name)) {
+          throw new JsonRefusal(`${what}: duplicate member name ${JSON.stringify(name)} in ${path}`);
+        }
+        names.add(name);
+        ws();
+        if (s[i] !== ':') bad("expected ':'");
+        i++;
+        value(depth + 1, `${path}.${name}`);
+        ws();
+        if (s[i] === ',') { i++; continue; }
+        if (s[i] === '}') { i++; return; }
+        bad("expected ',' or '}'");
+      }
+    }
+    if (c === '[') {
+      i++;
+      ws();
+      if (s[i] === ']') { i++; return; }
+      for (let n = 0; ; n++) {
+        value(depth + 1, `${path}[${n}]`);
+        ws();
+        if (s[i] === ',') { i++; continue; }
+        if (s[i] === ']') { i++; return; }
+        bad("expected ',' or ']'");
+      }
+    }
+    if (c === '"') { str(); return; }
+    const at = i;
+    if (sticky(JSON_NUM)) {
+      if (!Number.isFinite(Number(s.slice(at, i)))) {
+        throw new JsonRefusal(`${what}: number ${s.slice(at, Math.min(i, at + 40))} in ${path} is not finite`);
+      }
+      return;
+    }
+    if (sticky(JSON_LIT)) return;
+    bad('unexpected token');
+  };
+  value(0, '$');
+  ws();
+  if (i !== s.length) bad('trailing bytes');
+  return JSON.parse(s);
+}
+
+
 function main() {
   let values, positionals;
   try {
@@ -397,7 +494,7 @@ function main() {
     }));
   } catch (e) { console.error(`${e.message}\n${USAGE}`); process.exit(2); }
   const [mode, ...args] = positionals;
-  const load = (p) => JSON.parse(readFileSync(p, 'utf8'));
+  const load = (p, what = p) => strictJson(strictUtf8(readFileSync(p), what), what);
   const unwrap = (j) => (j && j.ok === true && j.data ? j.data : j);
   // inclusion / consistency take exactly one trust anchor: --key (one pinned
   // log key), or --log-keys anchored on --receipt-key exactly as `sth
@@ -416,7 +513,15 @@ function main() {
     // Accept a bare receipt, a { receipt }, or a /v1/verdict-style response.
     let receipt = unwrap(load(values.receipt));
     if (receipt.receipt) receipt = receipt.receipt;
-    const receiptBytes = Buffer.from(jcs(receipt));
+    let receiptBytes;
+    try {
+      receiptBytes = Buffer.from(jcs(receipt));
+    } catch (e) {
+      // jcs refuses a lone surrogate and a non-finite number; report it as
+      // the JSON reason line this CLI's other failures use.
+      console.log(JSON.stringify({ inclusion: false, reason: e.message }));
+      process.exit(1);
+    }
     let leaf = leafHash(receiptBytes);
     let extra = {};
     if (values.statement !== undefined) {

@@ -255,6 +255,13 @@ const run = (script, args) => {
   try { execFileSync(process.execPath, [script, ...args], { stdio: 'pipe' }); return 0; }
   catch (e) { return e.status; }
 };
+const runCapture = (script, args) => {
+  try {
+    return { status: 0, stdout: execFileSync(process.execPath, [script, ...args], { stdio: 'pipe' }).toString(), stderr: '' };
+  } catch (e) {
+    return { status: e.status, stdout: e.stdout?.toString() ?? '', stderr: e.stderr?.toString() ?? '' };
+  }
+};
 
 test('CLIs: self-signed verdict exits 1; inclusion needs a pinned key; forged STH and lying leaf_hash exit 1', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cli-test-'));
@@ -323,6 +330,39 @@ test('CLI inclusion refuses a receipt whose null was edited to a non-finite numb
     writeFileSync(rPath, receiptText.replace('null', lit));
     assert.notEqual(incl(), 0, lit);
   }
+});
+
+test('CLI verify-log refuses duplicate members and non-finite literals in input files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cli-strict-json-'));
+  const proof = join(dir, 'proof.json');
+  const receipt = join(dir, 'receipt.json');
+  writeFileSync(receipt, '{"receipt_id":"r1"}');
+  const key = Buffer.alloc(32, 7).toString('base64');
+  const base = '{"leaf_index":0,"tree_size":1,"audit_path":[],"root_hash":"00","sth":{}}';
+  const incl = () => runCapture('scripts/verify-log.mjs', ['inclusion', proof, '--key', key, '--receipt', receipt]);
+  writeFileSync(proof, base.replace('"leaf_index":0', '"leaf_index":0,"leaf_index":0'));
+  const dup = incl();
+  assert.notEqual(dup.status, 0);
+  assert.match(dup.stderr, /duplicate member name "leaf_index"/);
+  writeFileSync(proof, base.replace('"tree_size":1', '"tree_size":1e999'));
+  const nf = incl();
+  assert.notEqual(nf.status, 0);
+  assert.match(nf.stderr, /is not finite/);
+});
+
+test('CLI verify-log prints a JSON reason line when jcs refuses the receipt', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cli-jcs-reason-'));
+  const proof = join(dir, 'proof.json');
+  const receipt = join(dir, 'receipt.json');
+  writeFileSync(proof, JSON.stringify({ leaf_index: 0, tree_size: 1, audit_path: [], root_hash: '00', sth: {} }));
+  // A lone surrogate is valid JSON grammar but has no JCS bytes.
+  writeFileSync(receipt, '{"x":"\\ud800"}');
+  const key = Buffer.alloc(32, 7).toString('base64');
+  const r = runCapture('scripts/verify-log.mjs', ['inclusion', proof, '--key', key, '--receipt', receipt]);
+  assert.equal(r.status, 1, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.inclusion, false);
+  assert.match(out.reason, /lone surrogate/);
 });
 
 // The kernel decodes standard base64 only, as the package
