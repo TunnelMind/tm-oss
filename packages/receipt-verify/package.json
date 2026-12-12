@@ -39,7 +39,8 @@
   "homepage": "https://tunnelmind.ai/standards/receipt-format/v1",
   "repository": {
     "type": "git",
-    "url": "https://github.com/TunnelMind/receipt-verify.git"
+    "url": "git+https://github.com/TunnelMind/tm-oss.git",
+    "directory": "packages/receipt-verify"
   },
   "bugs": {
     "url": "https://github.com/TunnelMind/receipt-verify/issues"

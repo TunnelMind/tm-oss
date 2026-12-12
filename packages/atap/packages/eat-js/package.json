@@ -38,8 +38,8 @@
   "homepage": "https://github.com/TunnelMind/atap",
   "repository": {
     "type": "git",
-    "url": "https://github.com/TunnelMind/atap.git",
-    "directory": "packages/eat-js"
+    "url": "git+https://github.com/TunnelMind/tm-oss.git",
+    "directory": "packages/atap/packages/eat-js"
   },
   "bugs": {
     "url": "https://github.com/TunnelMind/atap/issues"
