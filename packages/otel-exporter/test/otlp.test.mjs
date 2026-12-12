@@ -49,3 +49,17 @@ test('OTLP JSON: empty request, malformed ids and bad shapes', () => {
   assert.throws(() => parseOtlpJson(null), /not an object/);
   assert.throws(() => parseOtlpJson({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: 'x', spanId: 'y' }] }] }] }), /traceId/);
 });
+
+test('OTLP JSON: times are unsigned 64-bit integers or refused (never published as sent)', () => {
+  const wrap = (fields) => ({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: '0'.repeat(32), spanId: '1'.repeat(16), ...fields }] }] }] });
+  const [ok] = parseOtlpJson(wrap({ startTimeUnixNano: '01700000000000000000', endTimeUnixNano: 1700000000000000 }));
+  assert.equal(ok.startUnixNano, '1700000000000000000');
+  assert.equal(ok.endUnixNano, '1700000000000000');
+  const [unset] = parseOtlpJson(wrap({}));
+  assert.deepEqual([unset.startUnixNano, unset.endUnixNano], ['0', '0']);
+  for (const bad of ['SECRET PROMPT TEXT', '-1', '1.5', '18446744073709551616', '', -1, 1.5, 2 ** 60, true, {}]) {
+    assert.throws(() => parseOtlpJson(wrap({ startTimeUnixNano: bad })), /startTimeUnixNano is not an unsigned 64-bit integer/, String(bad));
+    assert.throws(() => parseOtlpJson(wrap({ endTimeUnixNano: bad })), /endTimeUnixNano/);
+    assert.throws(() => parseOtlpJson(wrap({ events: [{ name: 'e', timeUnixNano: bad }] })), /event 0 timeUnixNano/);
+  }
+});

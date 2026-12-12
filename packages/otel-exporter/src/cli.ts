@@ -14,6 +14,7 @@ export interface CliConfig {
   host: string;
   port: number;
   maxBodyBytes?: number;
+  allowedHosts?: string[];
 }
 
 const truthy = (v: string | undefined): boolean => v === '1' || v?.toLowerCase() === 'true';
@@ -40,8 +41,23 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CliConfig {
     throw new Error('TM_OTEL_SIGNING_KEY (base64 PKCS#8) or TM_OTEL_SIGNING_KEY_FILE is required');
   }
   const key = loadReceiptKey(keyId, keyMaterial);
-  const token = env.TM_OTEL_LOG_TOKEN;
-  const logUrl = env.TM_OTEL_LOG_URL ?? 'https://data.tunnelmind.ai';
+  // No default log: an append-only public log is never written to because one
+  // env var (the token) happened to be set, and a staging token is never sent
+  // to production by default. Posting needs both, named explicitly.
+  const token = env.TM_OTEL_LOG_TOKEN !== '' ? env.TM_OTEL_LOG_TOKEN : undefined;
+  const logUrl = env.TM_OTEL_LOG_URL !== '' ? env.TM_OTEL_LOG_URL : undefined;
+  if ((token === undefined) !== (logUrl === undefined)) {
+    throw new Error('TM_OTEL_LOG_TOKEN and TM_OTEL_LOG_URL go together: set both to post, neither to sign only');
+  }
+  let contentSecret: Uint8Array | undefined;
+  if (env.TM_OTEL_CONTENT_SECRET_FILE !== undefined && env.TM_OTEL_CONTENT_SECRET_FILE !== '') {
+    contentSecret = new Uint8Array(Buffer.from(readFileSync(env.TM_OTEL_CONTENT_SECRET_FILE, 'utf8').trim(), 'base64'));
+    if (contentSecret.length < 32) throw new Error('TM_OTEL_CONTENT_SECRET_FILE must hold at least 32 bytes, base64');
+  }
+  const allowedHosts = (env.TM_OTEL_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter((h) => h !== '');
+  for (const h of allowedHosts) {
+    if (!/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)$/.test(h)) throw new Error(`TM_OTEL_ALLOWED_HOSTS: not a host name: ${JSON.stringify(h)}`);
+  }
   const { host, port } = parseListen(env.TM_OTEL_LISTEN);
   const maxBody = env.TM_OTEL_MAX_BODY_BYTES !== undefined ? Number(env.TM_OTEL_MAX_BODY_BYTES) : undefined;
   if (maxBody !== undefined && (!Number.isSafeInteger(maxBody) || maxBody <= 0)) {
@@ -51,6 +67,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CliConfig {
     host,
     port,
     ...(maxBody !== undefined ? { maxBodyBytes: maxBody } : {}),
+    ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
     config: {
       key,
       issuer,
@@ -58,7 +75,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CliConfig {
       ...(env.TM_OTEL_NODE_ID !== undefined ? { nodeId: env.TM_OTEL_NODE_ID } : {}),
       ...(env.TM_OTEL_ENDPOINT !== undefined ? { endpoint: env.TM_OTEL_ENDPOINT } : {}),
       includeContent: truthy(env.TM_OTEL_INCLUDE_CONTENT),
-      ...(token !== undefined && token !== '' ? { log: { url: logUrl, token } } : {}),
+      ...(contentSecret !== undefined ? { contentSecret } : {}),
+      ...(token !== undefined && logUrl !== undefined ? { log: { url: logUrl, token } } : {}),
     },
   };
 }
@@ -71,7 +89,11 @@ export function main(): void {
     console.error(`[otel-exporter] ${(e as Error).message}`);
     process.exit(1);
   }
-  const server = createOtlpServer({ config: cfg.config, ...(cfg.maxBodyBytes !== undefined ? { maxBodyBytes: cfg.maxBodyBytes } : {}) });
+  const server = createOtlpServer({
+    config: cfg.config,
+    ...(cfg.maxBodyBytes !== undefined ? { maxBodyBytes: cfg.maxBodyBytes } : {}),
+    ...(cfg.allowedHosts !== undefined ? { allowedHosts: cfg.allowedHosts } : {}),
+  });
   server.listen(cfg.port, cfg.host, () => {
     const endpoint = `http://${cfg.host}:${cfg.port}`;
     console.log(`[otel-exporter] listening on ${endpoint}/v1/traces`);
@@ -79,7 +101,7 @@ export function main(): void {
     console.log(`[otel-exporter] issuer=${cfg.config.issuer} key=${cfg.config.key.keyId} lens=${cfg.config.lens ?? 'otel'}`);
     console.log(cfg.config.log
       ? `[otel-exporter] log=${cfg.config.log.url} (content ${cfg.config.includeContent ? 'INCLUDED' : 'hashed only'})`
-      : '[otel-exporter] log not configured: signing only (set TM_OTEL_LOG_TOKEN to post)');
+      : '[otel-exporter] log not configured: signing only (set TM_OTEL_LOG_URL and TM_OTEL_LOG_TOKEN to post)');
     if (cfg.host !== '127.0.0.1' && cfg.host !== 'localhost' && cfg.host !== '::1') {
       console.warn('[otel-exporter] WARNING: listening beyond loopback; put this behind authentication before exposing it');
     }

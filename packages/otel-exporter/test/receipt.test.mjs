@@ -9,7 +9,7 @@ const key = loadReceiptKey('otel-test-receipt', RECEIPT_KEY.priv.export({ format
 const NOW = new Date('2025-11-28T12:00:01.500Z');
 
 function wrapped() {
-  const payload = spanPayload(classifySpan(agent), false);
+  const payload = spanPayload(classifySpan(agent), false, new Uint8Array(32).fill(1));
   return wrapSpanPayload(payload, {
     key, issuer: ISSUER, subject: `trace:${agent.traceId}`, nodeId: 'thermograph', now: NOW,
     receiptId: uuidv7(NOW.getTime(), new Uint8Array(10).fill(7)),

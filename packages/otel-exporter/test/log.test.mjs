@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { LogError, logEntriesUrl, postStatement } from '../dist/index.js';
+import { LogError, logEntriesUrl, postStatement, trustedLocation } from '../dist/index.js';
 
 const statement = new Uint8Array([1, 2, 3, 4]);
 const entryId = 'a'.repeat(64);
@@ -82,4 +82,36 @@ test('log: a transport failure is a LogError, not a throw from fetch', async () 
     postStatement(statement, entryId, { url: 'http://127.0.0.1:1', token: 't', timeoutMs: 500 }),
     (e) => e instanceof LogError && e.status === 0,
   );
+});
+
+test('log: a Location outside the configured log entry route is not reported as the receipt link', async () => {
+  const endpoint = 'https://log.example/v2/log/entries';
+  assert.equal(trustedLocation(`https://log.example/v2/log/entries/${entryId}`, endpoint), `https://log.example/v2/log/entries/${entryId}`);
+  assert.equal(trustedLocation(`/v2/log/entries/${entryId}`, endpoint), `https://log.example/v2/log/entries/${entryId}`);
+  assert.equal(trustedLocation(`https://evil.example/v2/log/entries/${entryId}`, endpoint), undefined);
+  assert.equal(trustedLocation(`https://log.example/elsewhere/${entryId}`, endpoint), undefined);
+  assert.equal(trustedLocation('https://log.example/v2/log/entries/not-an-id', endpoint), undefined);
+  assert.equal(trustedLocation(`https://u:p@log.example/v2/log/entries/${entryId}`, endpoint), undefined);
+  assert.equal(trustedLocation(undefined, endpoint), undefined);
+
+  let mode = 'evil';
+  const { server, url } = await stub((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      if (mode === 'evil') {
+        res.writeHead(202, { location: `https://evil.example/v2/log/entries/${entryId}` });
+        res.end();
+      } else {
+        res.writeHead(201, { 'content-type': 'application/json', location: 'https://evil.example/x' });
+        res.end(JSON.stringify({ ok: true, data: { entry_id: '../../evil' } }));
+      }
+    });
+  });
+  try {
+    const pending = await postStatement(statement, entryId, { url, token: 't' });
+    assert.equal(pending.url, `${url}/v2/log/entries/${entryId}`);
+    mode = 'body';
+    const logged = await postStatement(statement, entryId, { url, token: 't' });
+    assert.deepEqual([logged.entryId, logged.url], [entryId, `${url}/v2/log/entries/${entryId}`]);
+  } finally { await close(server); }
 });

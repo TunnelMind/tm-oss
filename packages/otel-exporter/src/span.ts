@@ -4,13 +4,18 @@
 // `invoke_agent`, `create_agent` and `execute_tool`. Everything else (chat,
 // embeddings, HTTP, database) is ignored, not receipted.
 //
-// Published payload = curated metadata + a hash of the full span content.
-// Raw prompt/response text, tool arguments/results, resource attributes and
-// events stay out unless the operator opts in with includeContent. The hash
-// is over the exact object `content`, so an operator can reveal it later and
-// anyone can recompute the commitment.
+// Published payload = curated metadata + a keyed commitment to the full span
+// content. Raw prompt/response text, tool arguments/results, resource
+// attributes and events stay out unless the operator opts in with
+// includeContent. The commitment is HMAC-SHA256 under a per-span salt that
+// only the operator can compute, so a reader cannot confirm a guessed tool
+// argument by hashing candidates (a plain SHA-256 of short, guessable content
+// would be a permanent dictionary oracle in an append-only log). The operator
+// reveals a span by publishing its `content` and `content_salt`; anyone can
+// then recompute the commitment.
 
-import { createHash } from 'node:crypto';
+import { createHmac, hkdfSync } from 'node:crypto';
+import type { ReceiptKey } from './receipt.js';
 import { canonicalizeBytes, type JsonValue } from './jcs.js';
 import type { OtlpSpan } from './otlp.js';
 
@@ -73,9 +78,31 @@ export function spanContent(span: OtlpSpan): SpanContent {
   };
 }
 
-export function contentHash(content: SpanContent): string {
-  return '0x' + createHash('sha256').update(canonicalizeBytes(content as unknown as JsonValue)).digest('hex');
+const CONTENT_SECRET_INFO = 'tm-otel-exporter/content-secret/v1';
+const CONTENT_SALT_LABEL = 'tm-otel-exporter/content-salt/v1';
+
+/** The operator's content secret when none is configured: HKDF-SHA256 over the
+ *  Ed25519 signing seed with its own info label (key separation: the output
+ *  is never used to sign, and it reveals nothing about the seed). Stable for
+ *  the key's life, so a retried span re-sends identical bytes. */
+export function deriveContentSecret(key: ReceiptKey): Uint8Array {
+  const der = key.privateKey.export({ format: 'der', type: 'pkcs8' });
+  const seed = der.subarray(der.length - 32);
+  return new Uint8Array(hkdfSync('sha256', seed, new Uint8Array(0), CONTENT_SECRET_INFO, 32));
 }
+
+/** Per-span salt = HMAC-SHA256(secret, label 0 trace_id 0 span_id). Revealing
+ *  one span's salt reveals neither the secret nor any other span's salt. */
+export function spanSalt(secret: Uint8Array, span: Pick<OtlpSpan, 'traceId' | 'spanId'>): Uint8Array {
+  return new Uint8Array(createHmac('sha256', secret).update(`${CONTENT_SALT_LABEL}\0${span.traceId}\0${span.spanId}`).digest());
+}
+
+/** content_hmac_sha256 = HMAC-SHA256(salt, JCS(content)), 0x-hex. */
+export function contentCommitment(content: SpanContent, salt: Uint8Array): string {
+  return '0x' + createHmac('sha256', salt).update(canonicalizeBytes(content as unknown as JsonValue)).digest('hex');
+}
+
+const hex0x = (b: Uint8Array): string => '0x' + Buffer.from(b).toString('hex');
 
 const KINDS = ['unspecified', 'internal', 'server', 'client', 'producer', 'consumer'] as const;
 const STATUS = ['unset', 'ok', 'error'] as const;
@@ -85,10 +112,13 @@ const put = (o: Obj, key: string, value: JsonValue | undefined): void => {
   if (value !== undefined) o[key] = value;
 };
 
-/** The receipt payload for one classified span. */
-export function spanPayload(c: ClassifiedSpan, includeContent: boolean): Obj {
+/** The receipt payload for one classified span. `contentSecret` is the
+ *  operator's (see deriveContentSecret); it never appears in the payload. */
+export function spanPayload(c: ClassifiedSpan, includeContent: boolean, contentSecret: Uint8Array): Obj {
+  if (contentSecret.length < 32) throw new Error('span: content secret must be at least 32 bytes');
   const { span, operation } = c;
   const content = spanContent(span);
+  const salt = spanSalt(contentSecret, span);
   const payload: Obj = {
     format: 'otel-genai-span/1',
     trace_id: span.traceId,
@@ -101,7 +131,7 @@ export function spanPayload(c: ClassifiedSpan, includeContent: boolean): Obj {
     // The status message is content, not metadata: hashed, published only on opt-in.
     status: { code: STATUS[span.status.code] ?? 'unset' },
     operation,
-    content_sha256: contentHash(content),
+    content_hmac_sha256: contentCommitment(content, salt),
   };
 
   const serviceName = span.resource['service.name'];
@@ -147,6 +177,9 @@ export function spanPayload(c: ClassifiedSpan, includeContent: boolean): Obj {
     payload.usage = usage;
   }
 
-  if (includeContent) payload.content = content as unknown as JsonValue;
+  if (includeContent) {
+    payload.content = content as unknown as JsonValue;
+    payload.content_salt = hex0x(salt);
+  }
   return payload;
 }

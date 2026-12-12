@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifySpan, contentHash, parseOtlpJson, spanContent, spanPayload } from '../dist/index.js';
+import { createHash, createHmac } from 'node:crypto';
+import { classifySpan, contentCommitment, parseOtlpJson, spanContent, spanPayload as rawPayload, spanSalt } from '../dist/index.js';
+import { canonicalizeBytes } from '../dist/jcs.js';
 import { loadFixture } from './helpers.mjs';
 
 const spans = parseOtlpJson(loadFixture());
+const SECRET = new Uint8Array(32).fill(9);
+const spanPayload = (c, inc) => rawPayload(c, inc, SECRET);
 const [agent, tool1, tool2, http] = spans;
 
 test('classify: agent + two tool-call spans; the HTTP span is ignored', () => {
@@ -34,7 +38,9 @@ test('payload: metadata and a content hash, no raw prompt/response by default', 
   assert.deepEqual(payload.status, { code: 'ok' });
   assert.equal(payload.kind, 'internal');
   assert.equal(payload.parent_span_id, null);
-  assert.match(payload.content_sha256, /^0x[0-9a-f]{64}$/);
+  assert.match(payload.content_hmac_sha256, /^0x[0-9a-f]{64}$/);
+  assert.equal('content_sha256' in payload, false);
+  assert.equal('content_salt' in payload, false);
   assert.equal('content' in payload, false);
   const text = JSON.stringify(payload);
   assert.equal(text.includes('Forecast KMDW'), false);
@@ -70,11 +76,25 @@ test('privacy: raw IPs, prompts and error messages stay out unless content is op
   assert.equal(JSON.stringify(withContent).includes('a private prompt'), true);
 });
 
-test('content hash commits to every attribute; includeContent reveals exactly what was hashed', () => {
+test('content commitment: keyed per span, covers every attribute; includeContent reveals content + salt', () => {
   const payload = spanPayload(classifySpan(tool1), true);
-  assert.equal(payload.content_sha256, contentHash(spanContent(tool1)));
-  assert.equal(payload.content_sha256, contentHash(payload.content));
+  const salt = spanSalt(SECRET, tool1);
+  assert.equal(payload.content_salt, '0x' + Buffer.from(salt).toString('hex'));
+  assert.equal(payload.content_hmac_sha256, contentCommitment(spanContent(tool1), salt));
+  // Anyone holding the revealed content + salt recomputes the commitment.
+  const recomputed = '0x' + createHmac('sha256', Buffer.from(payload.content_salt.slice(2), 'hex')).update(canonicalizeBytes(payload.content)).digest('hex');
+  assert.equal(payload.content_hmac_sha256, recomputed);
   assert.equal(JSON.stringify(payload.content).includes('tmax_c'), true);
   const changed = { ...tool1, attributes: { ...tool1.attributes, 'gen_ai.tool.call.result': '{"tmax_c":12.4}' } };
-  assert.notEqual(contentHash(spanContent(changed)), contentHash(spanContent(tool1)));
+  assert.notEqual(contentCommitment(spanContent(changed), salt), contentCommitment(spanContent(tool1), salt));
+});
+
+test('content commitment: a reader without the secret cannot confirm a guess by plain hashing', () => {
+  const payload = spanPayload(classifySpan(tool1), false);
+  const unsalted = '0x' + createHash('sha256').update(canonicalizeBytes(spanContent(tool1))).digest('hex');
+  assert.notEqual(payload.content_hmac_sha256, unsalted);
+  // Another span's salt differs, and another secret gives another commitment.
+  assert.notDeepEqual(spanSalt(SECRET, tool1), spanSalt(SECRET, tool2));
+  assert.notEqual(rawPayload(classifySpan(tool1), false, new Uint8Array(32).fill(8)).content_hmac_sha256, payload.content_hmac_sha256);
+  assert.throws(() => rawPayload(classifySpan(tool1), false, new Uint8Array(16)), /at least 32 bytes/);
 });

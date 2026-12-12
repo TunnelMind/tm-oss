@@ -52,6 +52,20 @@ function arr(v: unknown): unknown[] {
 }
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
 
+const U64_MAX = (1n << 64n) - 1n;
+/** OTLP fixed64 time as a canonical decimal string. Absent = "0" (unset, as in
+ *  OTLP). Anything else that is not an unsigned 64-bit integer (a JSON string of
+ *  digits or a safe-integer number) is refused, never published as sent. */
+export function unixNano(v: unknown, what: string): string {
+  if (v === undefined || v === null) return '0';
+  if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return String(v);
+  if (typeof v === 'string' && /^\d{1,20}$/.test(v)) {
+    const n = BigInt(v);
+    if (n <= U64_MAX) return n.toString();
+  }
+  throw new Error(`otlp: ${what} is not an unsigned 64-bit integer`);
+}
+
 function attrs(v: unknown, what: string): Record<string, JsonValue> {
   const out: Record<string, JsonValue> = Object.create(null) as Record<string, JsonValue>;
   for (const item of arr(v)) {
@@ -119,12 +133,12 @@ function span(v: unknown, resource: Record<string, JsonValue>, scope: { name?: s
     parentSpanId: parent === '' ? null : parent,
     name: str(s.name),
     kind: enumNumber(s.kind, KINDS, 5, 'span.kind'),
-    startUnixNano: str(s.startTimeUnixNano, '0'),
-    endUnixNano: str(s.endTimeUnixNano, '0'),
+    startUnixNano: unixNano(s.startTimeUnixNano, `span ${spanId} startTimeUnixNano`),
+    endUnixNano: unixNano(s.endTimeUnixNano, `span ${spanId} endTimeUnixNano`),
     attributes: attrs(s.attributes, `span ${spanId}`),
     events: arr(s.events).map((e, i) => {
       const ev = obj(e, `span ${spanId} event ${i}`);
-      return { timeUnixNano: str(ev.timeUnixNano, '0'), name: str(ev.name), attributes: attrs(ev.attributes, `span ${spanId} event ${i}`) };
+      return { timeUnixNano: unixNano(ev.timeUnixNano, `span ${spanId} event ${i} timeUnixNano`), name: str(ev.name), attributes: attrs(ev.attributes, `span ${spanId} event ${i}`) };
     }),
     links: arr(s.links).map((l, i) => {
       const li = obj(l, `span ${spanId} link ${i}`);

@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import type { JsonValue, OtlpSpan } from './otlp.js';
 import { canonicalizeBytes } from './jcs.js';
-import { classifySpan, spanPayload, type SpanOperation } from './span.js';
+import { classifySpan, deriveContentSecret, spanPayload, type SpanOperation } from './span.js';
 import { uuidv7, wrapSpanPayload, type ReceiptKey } from './receipt.js';
 import { postStatement, type LogConfig, type LogPostResult } from './log.js';
 
@@ -23,10 +23,11 @@ export interface ExporterConfig {
   endpoint?: string;
   /** Publish raw span content (prompt/response, tool args/results) in the receipt. Default false. */
   includeContent?: boolean;
+  /** Operator secret (>= 32 bytes) for the per-span content salt. Default:
+   *  derived from the signing key (deriveContentSecret). */
+  contentSecret?: Uint8Array;
   /** Omit to sign without posting (the server prints the receipts instead). */
   log?: LogConfig;
-  /** Test clock. Default () => new Date(). */
-  now?: () => Date;
 }
 
 export interface ReceiptResult {
@@ -50,15 +51,16 @@ export interface ExportResult {
   receipts: ReceiptResult[];
 }
 
-function spanDate(span: OtlpSpan, fallback: Date): Date {
-  try {
-    const ns = BigInt(span.endUnixNano);
-    if (ns > 0n) {
-      const ms = Number(ns / 1_000_000n);
-      if (Number.isSafeInteger(ms)) return new Date(ms);
-    }
-  } catch { /* fall through */ }
-  return fallback;
+/** The receipt time is the span's own claimed end time (else its start
+ *  time). Never the wall clock: the receipt id and bytes must be the same on
+ *  every retry of the same span. A span with neither time is ignored. Only
+ *  the log's inclusion time is witnessed; this one is the agent's claim. */
+function spanDate(span: OtlpSpan): Date | null {
+  for (const t of [span.endUnixNano, span.startUnixNano]) {
+    const ns = BigInt(t); // canonical decimal, checked by the parsers
+    if (ns > 0n) return new Date(Number(ns / 1_000_000n));
+  }
+  return null;
 }
 
 /** Deterministic per (trace, span, content): a retried OTLP batch re-sends the
@@ -77,13 +79,13 @@ function receiptIdFor(span: OtlpSpan, payload: Record<string, JsonValue>, now: D
 }
 
 export async function exportSpans(spans: OtlpSpan[], config: ExporterConfig): Promise<ExportResult> {
-  const now = config.now ?? (() => new Date());
+  const contentSecret = config.contentSecret ?? deriveContentSecret(config.key);
   const out: ExportResult = { received: spans.length, exported: 0, ignored: 0, receipts: [] };
   for (const span of spans) {
     const c = classifySpan(span);
-    if (!c) { out.ignored++; continue; }
-    const payload = spanPayload(c, config.includeContent === true);
-    const at = spanDate(span, now());
+    const at = c ? spanDate(span) : null;
+    if (!c || at === null) { out.ignored++; continue; }
+    const payload = spanPayload(c, config.includeContent === true, contentSecret);
     const serviceName = span.resource['service.name'];
     const nodeId = config.nodeId ?? (typeof serviceName === 'string' && serviceName !== '' ? serviceName : 'unknown');
     const wrapped = wrapSpanPayload(payload, {

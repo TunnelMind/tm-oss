@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contentHash, parseOtlpJson, parseOtlpProtobuf, spanContent } from '../dist/index.js';
+import { contentCommitment, parseOtlpJson, parseOtlpProtobuf, spanContent } from '../dist/index.js';
+
+const SALT = new Uint8Array(32).fill(7);
+const contentHash = (c) => contentCommitment(c, SALT);
 import { encodeOtlp, loadFixture } from './helpers.mjs';
 
 const plain = (v) => JSON.parse(JSON.stringify(v));

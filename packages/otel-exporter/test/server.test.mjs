@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { createHash } from 'node:crypto';
 import { createOtlpServer, loadReceiptKey, parseOtlpJson } from '../dist/index.js';
 import { ISSUER, RECEIPT_KEY, encodeOtlp, loadFixture, verifyWithTestLog } from './helpers.mjs';
@@ -97,5 +98,56 @@ test('server: bad content type, malformed JSON, oversized body and unknown paths
     assert.deepEqual(await health.json(), { ok: true });
     const missing = await fetch(`http://127.0.0.1:${port}/nope`);
     assert.equal(missing.status, 404);
+  } finally { await close(server); }
+});
+
+// Raw HTTP so the test controls Host and Origin exactly (fetch may not let it).
+function rawPost(port, headers, body) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(port, '127.0.0.1', () => {
+      const lines = ['POST /v1/traces HTTP/1.1', ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`),
+        'content-type: application/json', `content-length: ${Buffer.byteLength(body)}`, 'connection: close', '', ''];
+      sock.write(lines.join('\r\n') + body);
+    });
+    const chunks = [];
+    sock.on('data', (c) => chunks.push(c));
+    sock.on('end', () => resolve(Number(/^HTTP\/1\.1 (\d{3})/.exec(Buffer.concat(chunks).toString('latin1'))?.[1])));
+    sock.on('error', reject);
+  });
+}
+
+test('server: DNS-rebinding guard refuses a foreign Host or any Origin before signing', async () => {
+  const received = [];
+  const log = await logStub(received);
+  const server = createOtlpServer({ config: { key, issuer: ISSUER, log: { url: log.url, token: 'test' } }, logger: () => {} });
+  const port = await listen(server);
+  const body = JSON.stringify(fixture);
+  try {
+    // Fable's probe: a rebound page is same-origin on evil.example:<port>.
+    assert.equal(await rawPost(port, { host: `evil.example:${port}`, origin: `http://evil.example:${port}` }, body), 403);
+    assert.equal(await rawPost(port, { host: `evil.example:${port}` }, body), 403);
+    // A loopback Host with any Origin header is a browser, not an OTLP SDK.
+    assert.equal(await rawPost(port, { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }, body), 403);
+    assert.equal(await rawPost(port, { host: `localhost:${port}`, origin: 'null' }, body), 403);
+    // A loopback name on another port, or with no port (= 80).
+    assert.equal(await rawPost(port, { host: `127.0.0.1:${port + 1}` }, body), 403);
+    assert.equal(await rawPost(port, { host: '127.0.0.1' }, body), 403);
+    assert.equal(received.length, 0, 'nothing signed or posted for a refused request');
+    // The SDK's own request: loopback Host on the bound port, no Origin.
+    for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `LOCALHOST:${port}`]) {
+      assert.equal(await rawPost(port, { host }, body), 200, host);
+    }
+    assert.equal(received.length, 9);
+  } finally { await close(server); await close(log.server); }
+});
+
+test('server: an operator-listed host name is accepted on the bound port only', async () => {
+  const server = createOtlpServer({ config: { key, issuer: ISSUER }, allowedHosts: ['otel.internal'], logger: () => {} });
+  const port = await listen(server);
+  const body = JSON.stringify(fixture);
+  try {
+    assert.equal(await rawPost(port, { host: `otel.internal:${port}` }, body), 200);
+    assert.equal(await rawPost(port, { host: `otel.internal:${port + 1}` }, body), 403);
+    assert.equal(await rawPost(port, { host: `other.internal:${port}` }, body), 403);
   } finally { await close(server); }
 });

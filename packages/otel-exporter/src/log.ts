@@ -40,6 +40,24 @@ export interface LogPostResult {
   treeSize?: number;
 }
 
+const ENTRY_ID = /^[0-9a-f]{64}$/;
+
+/** The log's Location header is used as the receipt link only when it is the
+ *  configured log's own entry route; anything else (another origin, another
+ *  path) is ignored and the computed URL is reported instead. */
+export function trustedLocation(location: string | undefined, endpoint: string): string | undefined {
+  if (location === undefined) return undefined;
+  try {
+    const base = new URL(endpoint);
+    const u = new URL(location, base);
+    if (u.origin !== base.origin || u.username !== '' || u.password !== '') return undefined;
+    if (!u.pathname.startsWith('/v2/log/entries/') || !ENTRY_ID.test(u.pathname.slice('/v2/log/entries/'.length))) return undefined;
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function postStatement(statement: Uint8Array, entryId: string, cfg: LogConfig): Promise<LogPostResult> {
   const endpoint = logEntriesUrl(cfg.url);
   const fetchFn = cfg.fetcher ?? fetch;
@@ -64,10 +82,10 @@ export async function postStatement(statement: Uint8Array, entryId: string, cfg:
   let body: unknown = null;
   try { body = text === '' ? null : JSON.parse(text); } catch { /* non-JSON error body */ }
   const data = (body as { data?: Record<string, unknown> } | null)?.data;
-  const location = res.headers.get('location') ?? undefined;
+  const location = trustedLocation(res.headers.get('location') ?? undefined, endpoint);
   const fallbackUrl = `${endpoint}/${entryId}`;
   if (res.status === 201) {
-    const id = typeof data?.entry_id === 'string' ? data.entry_id : entryId;
+    const id = typeof data?.entry_id === 'string' && ENTRY_ID.test(data.entry_id) ? data.entry_id : entryId;
     const out: LogPostResult = { status: 'logged', entryId: id, url: location ?? `${endpoint}/${id}` };
     if (typeof data?.leaf_index === 'number') out.leafIndex = data.leaf_index;
     if (typeof data?.tree_size === 'number') out.treeSize = data.tree_size;
