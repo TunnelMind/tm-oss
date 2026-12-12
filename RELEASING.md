@@ -95,13 +95,23 @@ review found (tm-oss#23, Fable L1 to L4). Do them in order, after A and B and be
   bypass list Repository admin only. A tag push runs the workflow file of the tagged commit, so a
   tag on a branch commit would run that branch's copy of the checks; the ruleset is what stops
   anyone but Josh making a release tag at all.
+- [ ] **Never tag an old commit of `main`.** Every commit of `main` passes the ancestor check, and a
+  tag runs that commit's copy of the workflow. Older commits carry weaker copies: `51d20cc` checks
+  the tag only on push; `5440bd3` has no environment, runs `npm install` and `npm@latest`, and
+  publishes eat too. A ruleset cannot tell an old commit from a new one, so this is Josh's rule
+  when he tags: tag only the merged version-bump commit, never a commit of `main` before `eab8ab7`
+  (tm-oss#24) or before the version bump it releases.
 - [ ] **Main-ancestor check is in.** Both publish workflows refuse a tagged commit that is not an
-  ancestor of `origin/main` (step "Tagged commit is on main", added with this checklist). Nothing
-  to set; confirm both files on `main` have the step before enabling.
+  ancestor of `refs/remotes/origin/main` (step "Tagged commit is on main"). The full ref matters: git
+  looks in `refs/tags/` before `refs/remotes/`, so with the short name `origin/main` a tag of that
+  name on a branch commit would pass (`tools/ci/publish-ancestor-test.sh` checks both files).
+  Nothing to set; confirm both files on `main` have the step before enabling.
 - [ ] **Agents off the admin login.** Give the agents on BEAST a fine-grained token for
-  TunnelMind repos with no write on Actions, Deployments, Administration or Environments, and no
-  bypass on the tag ruleset. Until then the reviewer gate and the ruleset do not separate an agent
-  from Josh, and the line at the top of this file is policy only.
+  TunnelMind repos with no write on Actions, Workflows, Deployments, Administration or
+  Environments, and no bypass on the tag ruleset. Until then the reviewer gate and the ruleset do
+  not separate an agent from Josh, and the line at the top of this file is policy only. Contents
+  write still lets a token push to `main`, which has no branch protection, so "a commit on main"
+  is only as good as who can push there.
 
 **C. Turning publishing on** is Josh's step, after A, B and the checklist above: Actions → the
 workflow → Enable workflow.
@@ -115,7 +125,7 @@ workflow → Enable workflow.
    `git+https://github.com/TunnelMind/tm-oss.git` with `directory` set to the package's folder:
    `npm publish --provenance` refuses (E422) a package whose `repository` is not the repo the
    provenance names.
-2. On the merged `main` commit, Josh runs:
+2. On the merged version-bump commit of `main` (never an older commit, see "Before C"), Josh runs:
    `git tag -a <package>@<version> -m "<package> <version>" && git push origin <package>@<version>`.
 3. The workflow waits on the `npm-publish` environment. Josh approves it, and the workflow checks
    the tag against the manifest, tests, and publishes with provenance.

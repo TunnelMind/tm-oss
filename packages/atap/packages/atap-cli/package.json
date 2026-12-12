@@ -27,14 +27,14 @@
   ],
   "author": "TunnelMind",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/TunnelMind/atap",
+  "homepage": "https://github.com/TunnelMind/tm-oss/tree/main/packages/atap",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TunnelMind/tm-oss.git",
     "directory": "packages/atap/packages/atap-cli"
   },
   "bugs": {
-    "url": "https://github.com/TunnelMind/atap/issues"
+    "url": "https://github.com/TunnelMind/tm-oss/issues"
   },
   "engines": {
     "node": ">=20.0.0"
