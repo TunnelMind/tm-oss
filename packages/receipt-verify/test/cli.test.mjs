@@ -305,6 +305,26 @@ test('CLI inclusion hashes the receipt as supplied, self_verification included',
   assert.equal(incl(f('bare.json', bare)), 1);
 });
 
+// A receipt whose `null` is edited to `1e999` must not hash to the honest
+// leaf: JSON.parse reads it as Infinity and JSON.stringify(Infinity) is null.
+test('CLI inclusion refuses a receipt whose null was edited to a non-finite number', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cli-test-'));
+  const receiptText = '{"payload":{"score":null},"receipt_id":"nf-1"}';
+  const root = leafHash(Buffer.from(jcs(JSON.parse(receiptText)))).toString('hex');
+  const proof = { leaf_index: 0, tree_size: 1, audit_path: [], root_hash: root, leaf_hash: root };
+  const pinned = await makeEphemeralKey();
+  const proofPath = join(dir, 'proof.json');
+  writeFileSync(proofPath, JSON.stringify({ ...proof, sth: await makeSth(pinned, proof) }));
+  const rPath = join(dir, 'receipt.json');
+  const incl = () => run('scripts/verify-log.mjs', ['inclusion', proofPath, '--key', pinned.publicKeyB64, '--receipt', rPath]);
+  writeFileSync(rPath, receiptText);
+  assert.equal(incl(), 0);
+  for (const lit of ['1e999', '1e400', '-1e999']) {
+    writeFileSync(rPath, receiptText.replace('null', lit));
+    assert.notEqual(incl(), 0, lit);
+  }
+});
+
 // The kernel decodes standard base64 only, as the package
 // does, so one receipt cannot pass here and fail verifyReceipt().
 test('a base64url cosig fails against the pinned witness key', async () => {
