@@ -20,11 +20,33 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Fetch osv-scanner
+        # Pinned, not releases/latest: a supply-chain scanner that updates
+        # itself silently is part of the supply chain. The SHA-256 is the
+        # digest GitHub publishes for this release asset.
+        env:
+          OSV_SCANNER_VERSION: v2.7.1
+          OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
         run: |
-          curl -sSL -o /usr/local/bin/osv-scanner \
-            https://github.com/google/osv-scanner/releases/latest/download/osv-scanner_linux_amd64
-          chmod +x /usr/local/bin/osv-scanner
+          curl -sSL -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Keep the crypto-bigint override to its reviewed lockfile
+        # PackageOverrides matches a package, not a path. A second lockfile
+        # with crypto-bigint is a new supply-chain decision, not a silent
+        # extension of this one.
+        run: |
+          bad=0
+          while IFS= read -r -d '' lock; do
+            if [ "$lock" != "./crates/wx-receipt-verify/Cargo.lock" ] \
+              && grep -q '^name = "crypto-bigint"' "$lock"; then
+              echo "::error file=${lock#./}::crypto-bigint here needs its own review; the override covers crates/wx-receipt-verify/Cargo.lock only"
+              bad=1
+            fi
+          done < <(find . -name Cargo.lock -not -path './target/*' -print0)
+          exit "$bad"
       - name: Scan lockfiles
-        # osv-scanner.toml carries the reviewed suppressions for advisories with
-        # no compatible fix (see the file for the per-advisory reasoning).
+        # osv-scanner.toml carries the package-scoped override for an
+        # advisory with no compatible fix (see the file for the reasoning).
         run: osv-scanner scan --config osv-scanner.toml --recursive .
