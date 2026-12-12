@@ -1,0 +1,53 @@
+{
+  "name": "@tunnelmindai/receipt-verify",
+  "version": "4.0.0",
+  "description": "Reference verifier for the TunnelMind Receipt Format v1.0 — the check under TunnelMind's accountability kit for agents. Ed25519 + JCS verification against a pinned key bundle, revocation checking against the well-known feed, and transparency-log inclusion (fetched by receipt_id unless you pass a proof). Zero runtime dependencies; runs on Node ≥20, Cloudflare Workers, Deno, Bun.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/*.test.mjs",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "tunnelmind",
+    "receipt",
+    "transparency-log",
+    "audit",
+    "ed25519",
+    "jcs",
+    "attestation",
+    "agent-trust",
+    "verifier"
+  ],
+  "author": "TunnelMind",
+  "license": "Apache-2.0",
+  "homepage": "https://tunnelmind.ai/standards/receipt-format/v1",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TunnelMind/receipt-verify.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TunnelMind/receipt-verify/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

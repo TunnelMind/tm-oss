@@ -1,0 +1,36 @@
+{
+    "ok": true,
+    "data": {
+        "entry_id": "865f0ae00396f2c26738a191222f586d717ca791ad8fe9ad0907bea1fd71aafb",
+        "iss": "https://tunnelmind.ai/agents/wx",
+        "kid": "rune-e178a040",
+        "sub": "wx:stream:KMDW",
+        "statement": "0oRYc6QBMgN4KmFwcGxpY2F0aW9uL3ZuZC50dW5uZWxtaW5kLnd4LXJlY2VpcHQranNvbgRNcnVuZS1lMTc4YTA0MA+iAXgfaHR0cHM6Ly90dW5uZWxtaW5kLmFpL2FnZW50cy93eAJud3g6c3RyZWFtOktNRFeg9lhAbOOkiuAMSbEt42K1wTCJMgL1/Lih0RF/95m4So/+pedj0BPFoelZY0U67qmCcGrQdqbC3MKEXq7DVDcFku4BAA==",
+        "payload_detached": true,
+        "leaf_index": 1299,
+        "tree_size": 1301,
+        "leaf_hash": "0xb936d732aeb273236572cb88b8e2e237901136023b4650b4058ca981809e32aa",
+        "inclusion_path": [
+            "0xc5746ee512dc8864b1e76b3c7b625ff47a6ebf01788e93cf8f625a833b8f7d22",
+            "0x9934dcd54b7f01a9932a9c3ac86e5270113acb6daf19756315b1ddbd189c87f8",
+            "0x036aea57b202f9718b9fdcd0915ab2d69afef1eb8be65a7820aef88f4e386342",
+            "0x2138a90abec7e1caec2316c94a6d2904930d9258136e42783ac06cebf9db6ede",
+            "0x1b93687d3674b33da9c84de5a2de23a70a3cc0e65cb36b7e7c0a772f5eca7fb6",
+            "0xf9df8b67eff334939101edff1f6de91d74fb418f93f004d9acd69785d97d1c7c"
+        ],
+        "root_hash": "0xb8a3d7a2e0d8e8e478d874545e0d6e5191846e7f86f4a8628f9a406416bc41e3",
+        "sth": {
+            "key_id": "tm-log-2026-11",
+            "log_id": "tunnelmind-log-v2-staging",
+            "root_hash": "0xb8a3d7a2e0d8e8e478d874545e0d6e5191846e7f86f4a8628f9a406416bc41e3",
+            "signature": {
+                "value": "md1FAjfvSus+m22VkwerTsXJi692kymthVz3qgklIxdmnPNzcdzMLW0BODaXlaBI8kxSkD9RrbDbrEpR0OBXAw==",
+                "key_id": "tm-log-2026-11",
+                "algorithm": "Ed25519",
+                "public_key": "DNMiBZRSqx4A0zfbs4S4D0qTVnox1cKca1cJ558xNTM="
+            },
+            "timestamp": "2026-11-29T00:00:35.172Z",
+            "tree_size": 1301
+        }
+    }
+}

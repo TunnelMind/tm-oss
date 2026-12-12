@@ -1,0 +1,16 @@
+{
+    "ok": true,
+    "data": {
+        "key_id": "tm-log-2026-11",
+        "log_id": "tunnelmind-log-v2-staging",
+        "root_hash": "0xb8a3d7a2e0d8e8e478d874545e0d6e5191846e7f86f4a8628f9a406416bc41e3",
+        "signature": {
+            "value": "md1FAjfvSus+m22VkwerTsXJi692kymthVz3qgklIxdmnPNzcdzMLW0BODaXlaBI8kxSkD9RrbDbrEpR0OBXAw==",
+            "key_id": "tm-log-2026-11",
+            "algorithm": "Ed25519",
+            "public_key": "DNMiBZRSqx4A0zfbs4S4D0qTVnox1cKca1cJ558xNTM="
+        },
+        "timestamp": "2026-11-29T00:00:35.172Z",
+        "tree_size": 1301
+    }
+}

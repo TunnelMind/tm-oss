@@ -1,0 +1,30 @@
+{
+  "receipt_version": "1.0",
+  "receipt_id": "019a0000-0000-7000-8000-00000000c3a1",
+  "timestamp": "2026-11-29T00:00:00.000Z",
+  "timestamp_proof": {
+    "method": "none"
+  },
+  "source": {
+    "lens": "scry",
+    "endpoint": "/v1/scry/test",
+    "node_id": "OAI-TEST-0000001"
+  },
+  "subject": "example.test",
+  "attestation_strength": "software",
+  "payload_hash": "0x5f6c0280e093a06acd6f8195a54e5184c9bd5d11c5bd85fa659c0341caaaaa70",
+  "payload": {
+    "verdict": "ok",
+    "checked": 3
+  },
+  "chain": {
+    "previous_receipt_hash": null,
+    "sequence": 0
+  },
+  "signature": {
+    "algorithm": "Ed25519",
+    "key_id": "test-receipt-2026-11",
+    "public_key": "AhSEZ/JXcCW0xL4nJ+6i4r8QGCufZZEyBEJ5JCntVIs=",
+    "value": "jFGgLIuFZmzp1ncOdxmTLFDSN9mRab4F5SLJfueTqeOj1TGRlS5IJkddT/E/Xb/gmVksFKmd9JiRG3CBCMUeCw=="
+  }
+}

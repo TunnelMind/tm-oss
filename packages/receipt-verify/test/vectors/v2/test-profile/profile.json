@@ -1,0 +1,53 @@
+{
+  "name": "g5-check-3 (receipt-verify vectors)",
+  "bundle": {
+    "keys": [
+      {
+        "key_id": "test-receipt-2026-11",
+        "algorithm": "Ed25519",
+        "public_key": "AhSEZ/JXcCW0xL4nJ+6i4r8QGCufZZEyBEJ5JCntVIs=",
+        "status": "active",
+        "created_at": "2026-11-01T00:00:00Z",
+        "rotation_after": "2099-01-01T00:00:00Z",
+        "attestation_strength": "software"
+      }
+    ]
+  },
+  "v1": {
+    "log_keys": {
+      "log_id": "tunnelmind-receipts-log-test-v1",
+      "keys": [
+        {
+          "key_id": "test-receipt-2026-11",
+          "public_key": "AhSEZ/JXcCW0xL4nJ+6i4r8QGCufZZEyBEJ5JCntVIs=",
+          "from_tree_size": 0,
+          "until_tree_size": null,
+          "shared_with_receipts": true
+        }
+      ]
+    },
+    "proof_url": "https://data.tunnelmind.invalid/v1/receipts/log/proof"
+  },
+  "v2": {
+    "log_id": "tunnelmind-receipts-log-test-v2",
+    "log_keys": [
+      {
+        "key_id": "tm-log-2026-11",
+        "public_key": "1p3X2Ya3hzQOvhEG6qBWyYrM+ymeijllkZ6fZpQDDOY=",
+        "alg": "Ed25519"
+      }
+    ],
+    "statement_keys": [
+      {
+        "key_id": "test-receipt-2026-11",
+        "public_key": "AhSEZ/JXcCW0xL4nJ+6i4r8QGCufZZEyBEJ5JCntVIs=",
+        "alg": "Ed25519",
+        "use": "receipt",
+        "iss": "https://test.tunnelmind.invalid/receipts",
+        "cty": "application/vnd.tunnelmind.receipt+json",
+        "attestation_strength": "software"
+      }
+    ],
+    "entries_url": "https://data.tunnelmind.invalid/v2/log/entries"
+  }
+}
