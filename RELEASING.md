@@ -11,8 +11,8 @@ login, which is an admin and can push a tag, enable a workflow and approve the e
 
 One tag per package release: **`<package>@<version>`**.
 
-- `<package>` is the folder name under `packages/` or `crates/` (`receipt-verify`, `atap`, `eat`,
-  `checks`, `rune-record`, `wx-receipt-verify`), not the npm scope. `<version>` is exactly the
+- `<package>` is the folder name under `packages/` or `crates/` (`receipt-verify`, `otel-exporter`,
+  `atap`, `eat`, `checks`, `rune-record`, `wx-receipt-verify`), not the npm scope. `<version>` is exactly the
   version in that folder's `package.json` or `Cargo.toml`, semver, with no `v` prefix. Each publish
   workflow refuses a tag that does not match.
 - Annotated (`git tag -a receipt-verify@4.0.1 -m "receipt-verify 4.0.1"`). It goes on a commit
@@ -35,6 +35,7 @@ One tag per package release: **`<package>@<version>`**.
 | `atap@*` | `.github/workflows/publish-atap.yml` | `@tunnelmindai/atap` | `npm-publish` |
 | `checks@*` | `.github/workflows/publish-checks.yml`, which arrives when `checks` moves here from the private `tm` | `@tunnelmindai/checks` | `npm-publish` |
 | `eat@*` | none yet | `@tunnelmindai/eat` (0.1.0-draft, not on npm) | – |
+| `otel-exporter@*` | none yet | `@tunnelmindai/otel-exporter` (0.1.0, not on npm) | – |
 
 Each workflow builds and tests before `npm publish --access public --provenance`, on a
 GitHub-hosted runner only. npm's trusted publishing does not take self-hosted runners, and

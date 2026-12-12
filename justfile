@@ -82,6 +82,11 @@ no_tests := ""
 test-receipt-verify:
     cd packages/receipt-verify && npm ci --no-audit --no-fund && npm run build && npm test
 
+# The tests verify every statement with the sibling verifier, so build it first.
+[private]
+test-otel-exporter:
+    cd packages/otel-exporter && npm ci --no-audit --no-fund && npm run build:verifier && npm test
+
 # atap is a small monorepo of its own; this runs every suite it has (the old repo's CI ran
 # atap-py, the witness dogfood and profiles-validate; the rest are its packages' own tests).
 [private]

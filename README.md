@@ -7,6 +7,7 @@ anyone can run to check a TunnelMind receipt without trusting TunnelMind.
 | folder | what | license | came from |
 |---|---|---|---|
 | `packages/receipt-verify/` | `@tunnelmindai/receipt-verify`, reference verifier for the TunnelMind Receipt Format | Apache-2.0 | TunnelMind/receipt-verify |
+| `packages/otel-exporter/` | `@tunnelmindai/otel-exporter`, GenAI agent/tool spans → signed COSE receipts in the log | Apache-2.0 | new |
 | `packages/atap/` | ATAP protocol, `@tunnelmindai/atap`, CLI, Python client, witness Action, profiles | Apache-2.0 | TunnelMind/atap |
 | `crates/rune-record/` | `rune-record` crate (receipt records), a generated mirror of Rune's crate | Apache-2.0 | TunnelMind/rune-record |
 | `crates/wx-receipt-verify/` | `wx-receipt-verify`, public verifier for weather receipts | Apache-2.0 | TunnelMind/wx-receipt-verify |

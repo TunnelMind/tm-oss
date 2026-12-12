@@ -4,5 +4,6 @@
 # resolution, so it is its own PR after import, never part of an import commit.
 packages:
   - 'packages/receipt-verify'
+  - 'packages/otel-exporter'
   - 'packages/atap/packages/*'
   - 'packages/atap/profiles'
