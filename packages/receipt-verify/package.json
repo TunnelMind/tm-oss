@@ -43,7 +43,7 @@
     "directory": "packages/receipt-verify"
   },
   "bugs": {
-    "url": "https://github.com/TunnelMind/receipt-verify/issues"
+    "url": "https://github.com/TunnelMind/tm-oss/issues"
   },
   "engines": {
     "node": ">=20"
