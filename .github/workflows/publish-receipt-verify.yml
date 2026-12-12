@@ -19,6 +19,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # npm's Trusted Publisher for this package names this environment (RELEASING.md). Josh is its
+    # required reviewer and it only admits `receipt-verify@*` tags, so no publish runs without his click.
+    environment: npm-publish
     defaults:
       run:
         working-directory: packages/receipt-verify
