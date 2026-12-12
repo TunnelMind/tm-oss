@@ -29,6 +29,19 @@ for (const [name, fn] of impls) {
   }
 }
 
+// Not in the shared vector file (vendored verbatim elsewhere): every entry
+// point refuses a non-finite number. `1e999` is valid JSON grammar that
+// JSON.parse reads as Infinity, and JSON.stringify(Infinity) is `null`.
+for (const [name, fn] of impls) {
+  test(`${name}: refuses non-finite numbers`, () => {
+    for (const lit of ['1e999', '1e400', '-1e999']) {
+      assert.throws(() => fn(JSON.parse(`{"score":${lit}}`)), /non-finite/, lit);
+      assert.throws(() => fn(JSON.parse(`[{"a":[${lit}]}]`)), /non-finite/, `${lit} nested`);
+    }
+    assert.throws(() => fn(NaN), /non-finite/);
+  });
+}
+
 // The verdict kernel must not grow its own copy again: same function objects.
 test('scripts/verdict-lib/jcs.js re-exports the package canonicalizer', () => {
   assert.ok(verdictLib.canonicalize === distIndex.canonicalize);

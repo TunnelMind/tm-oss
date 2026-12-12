@@ -28,6 +28,7 @@ Major bump 3.0.0 -> 4.0.0: log inclusion is on by default.
 
 ### Fixed
 
+- `scripts/verify-log.mjs` `jcs()` refuses a non-finite number, as `src/jcs.ts` does. `JSON.parse` reads `1e999` as Infinity and `JSON.stringify(Infinity)` is `null`, so a receipt whose `null` was edited to `1e999` hashed to the honest leaf and `inclusion` passed (2026-12-12).
 - `verifyReceipt` never throws: a receipt nested too deep to walk, or a hostile option value, is returned as an error with `valid: false` (it threw a RangeError or TypeError before) (2026-11-22).
 - Tests: review hardening (test/hardening.test.mjs: frozen pins, never throws, bad endpoint, timeout, size cap), a log-key change through `logKeys` (and three documents that do not chain to the pins, a bare key array, a document for another log), redirects refused, error texts only whole and on their own status, only `false` opts out, a 400 past the head, whole-text matching, no fetch for an already-invalid receipt; pending, absent; the default fetch path end to end, a forged head, a lying leaf hash, wrong index and another log's head from the fetched proof, every way a fetch can fail, the opt-out, the URL override and a refused receipt id (test/inclusion-default.test.mjs) (2026-11-20).
 

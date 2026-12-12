@@ -111,8 +111,12 @@ const NODE = Buffer.from([0x01]);
 // the finite numbers and well-formed strings these documents carry). A lone
 // surrogate is refused as the package's src/jcs.ts refuses it: JSON.stringify
 // would escape it to \uDxxx and this leaf would differ from every other
-// canonicalizer's bytes for the same document.
+// canonicalizer's bytes for the same document. A non-finite number is refused
+// as src/jcs.ts refuses it: JSON.parse reads `1e999` as Infinity and
+// JSON.stringify(Infinity) is `null`, so without the check a receipt edited
+// from `null` to `1e999` hashed to the honest leaf.
 export function jcs(v) {
+  if (typeof v === 'number' && !Number.isFinite(v)) throw new Error('JCS: non-finite number');
   if (typeof v === 'string') {
     for (const ch of v) {
       const cp = ch.codePointAt(0);
