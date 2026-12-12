@@ -39,9 +39,9 @@ move to tests / dropped + reason. Changed-line counts are `diff | grep -c '^[<>]
 | `src/receipt_v1.rs` `tests::standard_engine_refuses_non_canonical_base64` | present (K002) | absent | here (no rune test covers it) | moved in T002 to `tests/receipt_v1_base64.rs` (done: the T003 sync leaves `tests/` alone) |
 | `src/receipt_v1.rs` `tests::respellings` (helper) | present | absent | here | moved in T002 to `tests/receipt_v1_base64.rs` with its caller (done: the T003 sync leaves `tests/` alone) |
 | `src/receipt_v1.rs` `tests::respelled_signature_fields_fail_verify` | present | absent | here | moved in T002 to `tests/receipt_v1_base64.rs` (done: the T003 sync leaves `tests/` alone) |
-| `src/receipt_v1/conformance.rs` module doc | "Last synced 2026-10-19…Set TM_REQUIRE_JS_INTEROP=1…" | no `TM_REQUIRE_JS_INTEROP` sentence | here for the sentence, rune otherwise | patch hunk 4 (done; doc lines with `skip()`) |
-| `src/receipt_v1/conformance.rs` `verify_with_node` | two `return skip(..)` | two inline `eprintln!` + `return None` | here (`TM_REQUIRE_JS_INTEROP=1` turns a skip into a panic) | patch hunk 4 (done) |
-| `src/receipt_v1/conformance.rs` `skip` | present | absent | here | patch hunk 4 (done) |
+| `src/receipt_v1/conformance.rs` module doc | "Last synced 2026-10-19…Set TM_REQUIRE_JS_INTEROP=1…" | no `TM_REQUIRE_JS_INTEROP` sentence | here for the sentence, rune otherwise | was patch hunk 4; rune#8 (`f51d24b`) carries the sentence, so take rune (done, sync at `f51d24b`, hunk 4 dropped) |
+| `src/receipt_v1/conformance.rs` `verify_with_node` | two `return skip(..)` | two inline `eprintln!` + `return None` | here (`TM_REQUIRE_JS_INTEROP=1` turns a skip into a panic) | was patch hunk 4; rune#8 (`f51d24b`) moved the skips into `run_node` with the same `skip()`, so take rune (done, hunk 4 dropped) |
+| `src/receipt_v1/conformance.rs` `skip` | present | absent | here | was patch hunk 4; present in rune since rune#8 (`f51d24b`), so take rune (done, hunk 4 dropped) |
 | `src/signing.rs` docs (module, `RuneSigner`, `load`, `write_new_0600`) | older wording, "written…on every load" | rewrite-only-if-changed wording | rune | take rune (done) |
 | `src/signing.rs` `load` body | `std::fs::write(&pub_path, ..)` | `write_pub_if_changed(&pub_path, ..)` | rune (atomic `.pub`) | take rune (done) |
 | `src/signing.rs` `write_pub_if_changed` | absent | present | rune | take rune (done) |
@@ -54,6 +54,7 @@ move to tests / dropped + reason. Changed-line counts are `diff | grep -c '^[<>]
 
 Shared fns not listed have identical bodies (checked: the non-comment `diff -u` hunks are only the
 rows above). No fn exists only here except `respellings`, the two base64 tests and `skip`; none is dropped.
+(Since the `f51d24b` sync, `skip` is rune's too; see the patch hunks section.)
 
 ### Rune-only paths
 
@@ -154,8 +155,9 @@ Follow-up (owner): rename in receipt-verify first, then re-vendor everywhere.
 
 ## Patch hunks (`scripts/rune-mirror.patch`, T003 — done)
 
-All four apply with `patch -p1 --forward` to rune `0018299`; `scripts/sync-from-rune.sh --check` pins the
-patch's sha256 in `RUNE_SYNC`. T002 moved every public-only test, so no test hunk is needed.
+All four applied with `patch -p1 --forward` to rune `0018299`; hunks 1-3 still apply at `f51d24b`, the
+current sync (see `RUNE_SYNC`), and hunk 4 is gone. `scripts/sync-from-rune.sh --check` pins the patch's
+sha256 in `RUNE_SYNC`. T002 moved every public-only test, so no test hunk is needed.
 
 1. `src/lib.rs`: `#[cfg(feature = "manifest")]` on `pub mod manifest` — wx-receipt-verify builds with
    `default-features = false`, so `toml` must stay optional.
@@ -163,9 +165,10 @@ patch's sha256 in `RUNE_SYNC`. T002 moved every public-only test, so no test hun
    the crate to `manifests/`, which this repo does not have (same bytes).
 3. `src/receipt_v1/vectors.rs`: `vectors_dir` → `CARGO_MANIFEST_DIR/vectors/receipt-v1` — the vectors sit at
    the repo root here, two levels up in rune.
-4. `src/receipt_v1/conformance.rs`: `skip()`, its two call sites in `verify_with_node`, and the
-   `TM_REQUIRE_JS_INTEROP` module-doc sentence — a run that must prove JS interop cannot pass on a skip.
-   Rune's other doc wording is taken as is (the old "Last synced 2026-10-19" phrasing is dropped).
+4. ~~`src/receipt_v1/conformance.rs`: `skip()`, its two call sites in `verify_with_node`, and the
+   `TM_REQUIRE_JS_INTEROP` module-doc sentence~~ — **dropped at the `f51d24b` sync.** rune#8 (merge
+   `f51d24b`) carries the same `skip()`, its call sites (now in `run_node`) and the sentence, so the
+   mirrored `src/receipt_v1/conformance.rs` is byte-identical to rune's and needs no patch.
 
 ## Verify this file
 

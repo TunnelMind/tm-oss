@@ -35,19 +35,19 @@
   ],
   "author": "TunnelMind",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/TunnelMind/atap",
+  "homepage": "https://github.com/TunnelMind/tm-oss/tree/main/packages/atap",
   "repository": {
     "type": "git",
-    "url": "https://github.com/TunnelMind/atap.git",
-    "directory": "packages/eat-js"
+    "url": "git+https://github.com/TunnelMind/tm-oss.git",
+    "directory": "packages/atap/packages/eat-js"
   },
   "bugs": {
-    "url": "https://github.com/TunnelMind/atap/issues"
+    "url": "https://github.com/TunnelMind/tm-oss/issues"
   },
   "engines": {
     "node": ">=18"
   },
   "devDependencies": {
-    "typescript": "^5.6.0"
+    "typescript": "^7.0.2"
   }
 }
