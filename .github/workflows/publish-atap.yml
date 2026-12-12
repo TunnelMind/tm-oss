@@ -1,10 +1,13 @@
 name: publish-atap
 
-# Publishes @tunnelmindai/atap and @tunnelmindai/eat to npm with OIDC trusted publishing
-# (moved from TunnelMind/atap publish.yml, which published both on any `v*` tag). Tags are
-# now `atap@<version>` (plan §6, D9), checked against packages/atap-js. Before the first
-# release from here each package's Trusted Publisher on npmjs.com must name this repo and
-# this file (D10). GitHub-hosted runner only (public repo).
+# Publishes @tunnelmindai/atap to npm with OIDC trusted publishing (moved from
+# TunnelMind/atap publish.yml, which published atap and eat together on any `v*` tag). Tags
+# are now `atap@<version>` (plan §6, D9), checked against packages/atap-js. Before the first
+# release from here the package's Trusted Publisher on npmjs.com must name this repo, this
+# file and the `npm-publish` environment (RELEASING.md). GitHub-hosted runner only (public repo).
+# @tunnelmindai/eat is NOT published here: it is 0.1.0-draft and not on npm, and npm can only
+# bind a Trusted Publisher to a package that exists. It gets its own `eat@<version>` tag and
+# workflow when it leaves draft (RELEASING.md).
 
 on:
   workflow_dispatch:
@@ -19,30 +22,30 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment: npm-publish
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
+      # Runs on workflow_dispatch too: a manual run must start on this package's release tag,
+      # never on a branch or another package's tag (ref_name is then not a matching tag).
       - name: Tag matches packages/atap-js version
-        if: github.event_name == 'push'
         working-directory: packages/atap/packages/atap-js
         env:
           TAG: ${{ github.ref_name }}
         run: |
           want="atap@$(node -p 'require("./package.json").version')"
           [ "$TAG" = "$want" ] || { echo "tag $TAG does not match $want"; exit 1; }
-      # setup-node ships npm 10.x; trusted publishing needs >= 11.5.1.
+      # setup-node ships npm 10.x; trusted publishing needs >= 11.5.1. Pinned, as in
+      # publish-receipt-verify.yml, so a release never runs an npm nobody tested.
       - name: Use OIDC-capable npm
-        run: npm install -g npm@latest
-      - name: Publish @tunnelmindai/atap
+        run: npm install -g npm@11.21.1
+      # Never publish an untested tarball: `npm test` builds, then runs the tests.
+      - name: Install (lockfile), test, publish @tunnelmindai/atap
         working-directory: packages/atap/packages/atap-js
         run: |
-          npm install
-          npm publish --access public --provenance
-      - name: Publish @tunnelmindai/eat
-        working-directory: packages/atap/packages/eat-js
-        run: |
-          npm install
+          npm ci
+          npm test
           npm publish --access public --provenance
