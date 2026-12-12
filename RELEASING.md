@@ -3,6 +3,10 @@
 Process notes. Releases are Josh's act; agents never push a release tag. The publish workflows
 stay **disabled** in the Actions tab until he turns them on.
 
+"Agents never push a release tag" is policy, not a control, until the last item of
+[Before C](#before-c-joshs-settings-checklist) is done: the agents on BEAST use Josh's own `gh`
+login, which is an admin and can push a tag, enable a workflow and approve the environment.
+
 ## Tag scheme (decided 2026-12-12)
 
 One tag per package release: **`<package>@<version>`**.
@@ -75,12 +79,42 @@ Settings → Trusted Publisher → GitHub Actions):
   that exists. Its first publish is a manual `npm publish` by Josh when it leaves draft. Bind it
   after that, with an `eat@*` workflow and tag rule.
 
-**C. Turning publishing on** is Josh's step, after A and B: Actions → the workflow → Enable workflow.
+### Before C: Josh's settings checklist
+
+Settings steps, all Josh's (agents do not change repo settings). Each one closes a gap a security
+review found (tm-oss#23, Fable L1 to L4). Do them in order, after A and B and before C.
+
+- [ ] **Environment exists first.** Settings → Environments shows `npm-publish` with Josh as
+  required reviewer and the three tag rules of A3. A workflow that names an environment that does
+  not exist creates it on its first run, with no reviewer and no tag rule; so C waits until this
+  box is checked.
+- [ ] **Admin bypass off.** On the `npm-publish` environment, untick "Allow administrators to
+  bypass configured protection rules". It is on by default and skips the reviewer wait.
+- [ ] **Tag ruleset `*@*`.** Settings → Rules → Rulesets → New tag ruleset: target tags matching
+  `*@*`, enforcement Active, rules "Restrict creations", "Restrict updates", "Restrict deletions",
+  bypass list Repository admin only. A tag push runs the workflow file of the tagged commit, so a
+  tag on a branch commit would run that branch's copy of the checks; the ruleset is what stops
+  anyone but Josh making a release tag at all.
+- [ ] **Main-ancestor check is in.** Both publish workflows refuse a tagged commit that is not an
+  ancestor of `origin/main` (step "Tagged commit is on main", added with this checklist). Nothing
+  to set; confirm both files on `main` have the step before enabling.
+- [ ] **Agents off the admin login.** Give the agents on BEAST a fine-grained token for
+  TunnelMind repos with no write on Actions, Deployments, Administration or Environments, and no
+  bypass on the tag ruleset. Until then the reviewer gate and the ruleset do not separate an agent
+  from Josh, and the line at the top of this file is policy only.
+
+**C. Turning publishing on** is Josh's step, after A, B and the checklist above: Actions → the
+workflow → Enable workflow.
 
 ## Cutting a release (once A–C are done)
 
 1. Bump the version in the package's manifest in a PR. Merge it under the usual rule (green
-   `gate` and the required reviews).
+   `gate` and the reviews). `main` has no branch protection or ruleset today, so "the reviews"
+   is practice, not an enforced rule.
+   In the same PR, check that the manifest's `repository.url` is
+   `git+https://github.com/TunnelMind/tm-oss.git` with `directory` set to the package's folder:
+   `npm publish --provenance` refuses (E422) a package whose `repository` is not the repo the
+   provenance names.
 2. On the merged `main` commit, Josh runs:
    `git tag -a <package>@<version> -m "<package> <version>" && git push origin <package>@<version>`.
 3. The workflow waits on the `npm-publish` environment. Josh approves it, and the workflow checks

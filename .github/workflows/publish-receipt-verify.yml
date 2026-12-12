@@ -27,6 +27,11 @@ jobs:
         working-directory: packages/receipt-verify
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # Full history so the main-ancestor check below can see origin/main. No token is left in
+        # .git/config: nothing after checkout needs to push.
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -39,12 +44,20 @@ jobs:
         run: |
           want="receipt-verify@$(node -p 'require("./package.json").version')"
           [ "$TAG" = "$want" ] || { echo "tag $TAG does not match $want"; exit 1; }
+      # Refuse unless the tagged commit is on main (RELEASING.md: a release tag goes on a commit
+      # of main). This catches a tag put on the wrong commit. A tag pushed on purpose on a branch
+      # commit runs that commit's copy of this file, edits included, so the real control is the
+      # `*@*` tag ruleset in RELEASING.md "Before C".
+      - name: Tagged commit is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "commit $GITHUB_SHA is not on main"; exit 1; }
       - name: Use OIDC-capable npm
         run: npm install -g npm@11.21.1
       # Never publish an untested tarball: the tests import from dist/, so build first.
       - name: Install, build, test
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run build
           npm test
       - name: Publish @tunnelmindai/receipt-verify

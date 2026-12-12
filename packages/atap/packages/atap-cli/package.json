@@ -30,8 +30,8 @@
   "homepage": "https://github.com/TunnelMind/atap",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TunnelMind/atap.git",
-    "directory": "packages/atap-cli"
+    "url": "git+https://github.com/TunnelMind/tm-oss.git",
+    "directory": "packages/atap/packages/atap-cli"
   },
   "bugs": {
     "url": "https://github.com/TunnelMind/atap/issues"
