@@ -1,0 +1,19 @@
+# Projects of this monorepo and the paths that belong to each. ONE list, read by
+# dorny/paths-filter in CI (.github/workflows/ci.yml, job `changes`) and by
+# tools/ci/mono.py locally (`just affected`, `just test <path>`).
+# A change matching `root` runs every project.
+# Format: `name:` then `  - 'glob'` lines only (mono.py reads it without a YAML library).
+root:
+  - 'justfile'
+  - '.github/**'
+  - 'tools/ci/**'
+  - 'pnpm-workspace.yaml'
+  - 'pyproject.toml'
+receipt-verify:
+  - 'packages/receipt-verify/**'
+atap:
+  - 'packages/atap/**'
+rune-record:
+  - 'crates/rune-record/**'
+wx-receipt-verify:
+  - 'crates/wx-receipt-verify/**'

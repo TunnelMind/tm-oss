@@ -1,0 +1,8 @@
+# pnpm workspace (plan §3). Phase 1: the folders are declared, but nothing is installed
+# from the root yet and there is no root pnpm-lock.yaml: each package still runs its own
+# npm lockfile through `just`. Moving a package from npm to pnpm changes dependency
+# resolution, so it is its own PR after import, never part of an import commit.
+packages:
+  - 'packages/receipt-verify'
+  - 'packages/atap/packages/*'
+  - 'packages/atap/profiles'

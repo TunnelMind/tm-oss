@@ -1,0 +1,20 @@
+# One entry per directory that has dependencies (plan §6).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ['/', '/packages/atap/actions/witness']
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directories:
+      - /packages/receipt-verify
+      - /packages/atap/packages/atap-js
+      - /packages/atap/packages/atap-cli
+      - /packages/atap/packages/eat-js
+      - /packages/atap/profiles
+    schedule:
+      interval: weekly
+  - package-ecosystem: cargo
+    directories: ['/crates/rune-record', '/crates/wx-receipt-verify']
+    schedule:
+      interval: weekly

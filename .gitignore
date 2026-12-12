@@ -1,0 +1,7 @@
+# Root ignores for every project; packages keep their own .gitignore too.
+node_modules/
+.venv/
+__pycache__/
+# cargo target dirs, including the per-run ones tools/ci/cargo.sh hands to build-guard
+/target/
+target-just-*/

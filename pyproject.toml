@@ -1,0 +1,5 @@
+# uv workspace root (plan §3). Virtual: no [project] here, only members.
+# atap's Python client is the one Python project in this repo; its tests still run with
+# plain `python3 -m unittest` through `just test atap` (no uv.lock yet: it has no deps).
+[tool.uv.workspace]
+members = ['packages/atap/packages/atap-py']

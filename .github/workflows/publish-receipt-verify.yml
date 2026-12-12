@@ -1,0 +1,47 @@
+name: publish-receipt-verify
+
+# Publishes @tunnelmindai/receipt-verify to npm with OIDC trusted publishing and provenance
+# (moved from TunnelMind/receipt-verify publish.yml). Tags are now `receipt-verify@<version>`
+# (plan §6, D9), not `v*`. npm trusts a repo + workflow file: before the first release from
+# here the package's Trusted Publisher on npmjs.com must name this repo and this file (D10).
+# GitHub-hosted runner only (public repo).
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'receipt-verify@*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/receipt-verify
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+      - name: Tag matches package.json version
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          want="receipt-verify@$(node -p 'require("./package.json").version')"
+          [ "$TAG" = "$want" ] || { echo "tag $TAG does not match $want"; exit 1; }
+      - name: Use OIDC-capable npm
+        run: npm install -g npm@11.21.1
+      # Never publish an untested tarball: the tests import from dist/, so build first.
+      - name: Install, build, test
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - name: Publish @tunnelmindai/receipt-verify
+        run: npm publish --access public --provenance

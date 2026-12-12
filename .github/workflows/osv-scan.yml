@@ -1,0 +1,28 @@
+name: osv-scan
+
+# Scans every lockfile in the repo against the OSV database (moved from receipt-verify's
+# osv-scan.yml, now covering all projects: plan §4 "one scheduled workflow"). Fails when a
+# known vulnerability affects a locked version.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '43 6 * * 1'   # weekly, Monday 06:43 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  osv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Fetch osv-scanner
+        run: |
+          curl -sSL -o /usr/local/bin/osv-scanner \
+            https://github.com/google/osv-scanner/releases/latest/download/osv-scanner_linux_amd64
+          chmod +x /usr/local/bin/osv-scanner
+      - name: Scan lockfiles
+        run: osv-scanner scan --recursive .
