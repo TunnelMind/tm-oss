@@ -20,7 +20,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     # npm's Trusted Publisher for this package names this environment (RELEASING.md). Josh is its
-    # required reviewer and it only admits `receipt-verify@*` tags, so no publish runs without his click.
+    # required reviewer and it admits only `<package>@*` release tags, so no publish runs without his click.
     environment: npm-publish
     defaults:
       run:
@@ -31,8 +31,9 @@ jobs:
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
+      # Runs on workflow_dispatch too: a manual run must start on this package's release tag,
+      # never on a branch or another package's tag (ref_name is then not a matching tag).
       - name: Tag matches package.json version
-        if: github.event_name == 'push'
         env:
           TAG: ${{ github.ref_name }}
         run: |

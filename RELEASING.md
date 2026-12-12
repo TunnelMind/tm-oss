@@ -50,7 +50,8 @@ waits on Josh's yes. Until then `tm`'s `publish-checks.yml` stays disabled.
 **A. GitHub, once** (TunnelMind/tm-oss → Settings → Environments → New environment):
 
 1. Name: `npm-publish`.
-2. Required reviewers: Josh. Turn on "Prevent self-review" if offered.
+2. Required reviewers: Josh. Leave "Prevent self-review" **off**: Josh pushes the tag, so he
+   triggers the run, and with it on he could never approve his own release (it would hang).
 3. Deployment branches and tags: "Selected branches and tags". Add tag rules `receipt-verify@*`,
    `atap@*`, `checks@*`. Add no branch rules.
 4. Add no secrets. Publishing uses OIDC; there is no `NPM_TOKEN`.
@@ -79,10 +80,12 @@ Settings → Trusted Publisher → GitHub Actions):
 ## Cutting a release (once A–C are done)
 
 1. Bump the version in the package's manifest in a PR. Merge it under the usual rule (green
-   `gate`, Opus pass, Fable where REVIEW-QUEUE marks it).
+   `gate` and the required reviews).
 2. On the merged `main` commit, Josh runs:
    `git tag -a <package>@<version> -m "<package> <version>" && git push origin <package>@<version>`.
 3. The workflow waits on the `npm-publish` environment. Josh approves it, and the workflow checks
    the tag against the manifest, tests, and publishes with provenance.
+   A manual re-run (`workflow_dispatch`) must also be started on the release tag: the tag check
+   runs on every trigger, so a run from a branch fails before anything is published.
 4. Check that `npm view @tunnelmindai/<package>@<version> dist.attestations` shows a provenance
    attestation naming `TunnelMind/tm-oss`.

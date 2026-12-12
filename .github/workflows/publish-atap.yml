@@ -29,8 +29,9 @@ jobs:
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
+      # Runs on workflow_dispatch too: a manual run must start on this package's release tag,
+      # never on a branch or another package's tag (ref_name is then not a matching tag).
       - name: Tag matches packages/atap-js version
-        if: github.event_name == 'push'
         working-directory: packages/atap/packages/atap-js
         env:
           TAG: ${{ github.ref_name }}
