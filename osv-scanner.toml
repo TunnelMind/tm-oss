@@ -1,0 +1,26 @@
+# OSV-Scanner suppressions for advisories that cannot be fixed without a
+# semver-major dependency change. Every entry names the advisory, the exact
+# path that pulls the affected crate, and the reachability reasoning, plus the
+# date it was reviewed and a review-by date. Revisit on the condition stated.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0387"
+ignoreUntil = 2027-06-12
+reason = """
+Reviewed 2026-12-12. crypto-bigint 0.5.5 (crates/wx-receipt-verify/Cargo.lock)
+is pulled only by p384 0.13.1 -> elliptic-curve 0.13.8 -> crypto-bigint 0.5.5.
+The fix shipped in crypto-bigint 0.7.6 (advisory recommends 0.7.9+), which is
+semver-incompatible with elliptic-curve 0.13.x; the only upgrade path
+(p384 0.14 / elliptic-curve 0.14) is a major bump of a verify-only dependency
+and is deliberately not forced here.
+
+Reachability: the advisory is timing variability in operations intended to be
+constant-time *on secret integers*. wx-receipt-verify is an offline verifier:
+p384 is used solely for ECDSA P-384 verification of public TSA token
+signatures (src/tsa.rs, PrehashVerifier), and the binary holds no signing
+keys or other secret integers, so the vulnerable code path is not reachable.
+
+Revisit when p384 0.13.x can resolve crypto-bigint >= 0.7.9, or when
+wx-receipt-verify next changes its crypto dependencies; ignoreUntil forces a
+review by 2027-06-12 at the latest.
+"""
