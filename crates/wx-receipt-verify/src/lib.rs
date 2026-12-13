@@ -23,6 +23,7 @@
 pub mod obs;
 // The CLI both binaries run (wx-receipt-verify, wx-receipt).
 pub mod cli;
+pub mod market;
 pub mod receipt;
 pub mod score;
 pub mod tsa;
@@ -32,6 +33,12 @@ use crate::receipt::jcs_bytes;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// The one venue whose market data may cross into a public claim.
+pub const VENUE_KALSHI: &str = "kalshi";
+/// A market list that is not all Kalshi-shaped. Deliberately not a venue
+/// name: it says "not Kalshi" without identifying or describing the source.
+pub const VENUE_OTHER: &str = "other";
 
 /// What gets signed: the stream position plus one typed body.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,6 +89,11 @@ pub struct ForecastCommit {
     pub commitment: String,
     pub agent: Agent,
     pub archive_ceiling: ArchiveCeiling,
+    /// Lowercase hex SHA-256 of the exact gate.toml bytes the tick parsed
+    /// (ADR-006 (a)). Omitted when absent, never null, so commits signed
+    /// before it existed serialize byte-identically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -114,6 +126,11 @@ pub struct ForecastReveal {
     pub brackets: Vec<Bracket>,
     pub advisory: Advisory,
     pub decision: Decision,
+    /// `kalshi` when every market in the slot was Kalshi-shaped, otherwise
+    /// `other` (decision 16). Always written on new reveals; absent only on
+    /// receipts signed before venue parity, so those stay byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub venue: Option<String>,
     /// The peak block (C020). Inside the reveal so the commitment covers it and
     /// the commit leaks nothing; absent on receipts made before it existed,
     /// which therefore serialize byte-identically. Boxed only to keep [`Body`]
@@ -124,6 +141,52 @@ pub struct ForecastReveal {
     /// `peak`; absent when no book was read, so older receipts are unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub market_implied: Option<Box<MarketImplied>>,
+    // ADR-004 audit fields. Each is omitted when absent (never null), so every
+    // reveal signed before them serializes byte-identically.
+    /// Our clock minus the venue's Date header, ms (positive = we are ahead): the `Ok` value of the slot's clock check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_offset_ms: Option<i64>,
+    /// Why `market_implied` was not written, as one closed code; absent when
+    /// the block is there or no reason applies. Never names a market.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub market_implied_absent: Option<MarketImpliedAbsent>,
+    /// Our best would-be candidate, whatever the gate decided. No size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommend: Option<Recommend>,
+}
+
+/// ADR-004: why a reveal has no market-implied block. Closed: an unknown value
+/// does not parse. One code for the slot, never the markets it applies to
+/// (Fable r1 on tm-weather#96: a per-market list would be book state that no
+/// recorded decision covers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarketImpliedAbsent {
+    /// Some market of the slot had no YES ask (absent or 0) at decision time.
+    NoAsk,
+}
+
+impl MarketImpliedAbsent {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MarketImpliedAbsent::NoAsk => "no_ask",
+        }
+    }
+}
+
+/// The argmax of the one-contract edge over every (market, side) (ADR-004).
+/// Exactly these four fields: no count, size, fee, price-level list or book,
+/// and `deny_unknown_fields` refuses one on the way in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recommend {
+    pub side: Side,
+    /// Index into `brackets` (and `market_implied.bracket_p_bp`, same order).
+    pub bracket_idx: u32,
+    /// The best level of that side's ladder, in cents.
+    pub limit_cents: u32,
+    /// Win probability minus that price minus the one-contract taker fee, bp.
+    pub edge_bp: i32,
 }
 
 /// What the market implied at decision time, derived in memory from the book.
@@ -211,6 +274,16 @@ pub struct Input {
     pub product_id: String,
     pub sha256: String,
     pub first_seen: String,
+    // ADR-004 audit fields, omitted when absent (old receipts are unchanged).
+    /// RFC 3339 UTC: when NOAA issued or observed the product; never a guess.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued_at: Option<String>,
+    /// Slot `decision_time` minus `issued_at`, whole seconds; may be negative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_s: Option<i64>,
+    /// RFC 3339 UTC: the METAR feed's own `receiptTime`, from the manifest row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed_received_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -228,22 +301,29 @@ pub struct Bracket {
     pub p_bp: u32,
 }
 
+/// Kept so every published reveal parses with its bytes unchanged. Since the
+/// amendment to spec 027 rule 2.3 (tm-weather#98, "drop the live slot"), no
+/// local model acts in the live path, so `local_model` has one value, `none`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Advisory {
     pub local_model: LocalModel,
     pub text_hash: Option<String>,
 }
 
+/// What a local model did to the slot: nothing, always. The `widen_bp` and
+/// `veto` values were removed with the live slot (spec 027 rule 2.3, as
+/// amended in tm-weather#98) in version 0.2.0, so a reveal carrying either no longer parses
+/// or verifies there. Version 0.1.0 and earlier accept both. No published
+/// reveal ever carried one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalModel {
     None,
-    WidenBp(u32),
-    Veto,
 }
 
 /// The gate's verdict for this slot. A market-sensitive refusal lives here as
-/// `Reject`; the rest are published at once as [`BetRefused`].
+/// `Reject`; the rest are published at once as [`BetRefused`]. A book
+/// unreadable after predicting is `Reject{venue, book_unavailable}` (ADR-007).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Decision {
     Accept {
@@ -323,7 +403,8 @@ pub struct Fill {
 }
 
 /// A refusal whose reason is not market-sensitive (stale input, cap, kill
-/// switch, forged owner, venue down), published at once.
+/// switch, forged owner, venue down before predicting), published at once. A
+/// book unreadable after predicting is a `Reject` in the reveal, not this.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BetRefused {
     pub station: String,
@@ -334,6 +415,11 @@ pub struct BetRefused {
     pub rule_id: String,
     pub reason_code: String,
     pub evidence_hash: String,
+    /// `kalshi` when the slot's markets were Kalshi-shaped (or no market was
+    /// read), otherwise `other` (decision 16). Always written on new
+    /// refusals; absent only on receipts signed before venue parity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub venue: Option<String>,
     /// The ordered input sha256s whose newline-joined sha256 is
     /// `evidence_hash`, so a reader can check the hash without recomputing
     /// the row. Only `health_do_not_settle` sets it; omitted when empty, so
@@ -355,6 +441,11 @@ pub struct Settlement {
     /// byte-identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub market_settlement_source: Option<SettlementSource>,
+    /// The versioned settlement rule that produced this row (wx-run's
+    /// `settle::RULE_CLI_LATEST_FINAL_BY_1200Z`). Omitted when absent, so
+    /// older receipts stay byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settlement_rule: Option<String>,
     /// The CLI's daily max; any settlement may carry it (with `cli`), and
     /// verify check 6 recomputes the outcome whenever both are present.
     pub observed_high_f: Option<i32>,
@@ -458,28 +549,43 @@ pub enum RuleKind {
     KillReset,
 }
 
-/// Published before the model or calibrator is first used.
+/// Published before the model is first used (ADR-006 (b)), stream `_global`:
+/// no `station` key, or `stream_key` would move it into a station chain.
+/// Integers and strings only; the artifact's `f64`s are milli-units.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelVersion {
+    /// `PeakArtifact::model_hash()`, what commits name as `agent.wx_model_version`.
     pub wx_model_sha: String,
+    /// SHA-256 of the model file's exact bytes.
+    pub model_file_sha256: String,
     pub calibrator_id: String,
-    pub fit: Fit,
-    pub validation: Validation,
+    pub training: Training,
+    pub evaluation: Evaluation,
+    /// The owner's typed name, not a signature.
+    pub approved_by: String,
+    /// RFC 3339 UTC, never earlier than the signing time.
     pub effective_from: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Fit {
-    /// `[first, last]` first_seen of the training inputs.
-    pub train_first_seen_range: [String; 2],
-    pub tiers_used: Vec<String>,
-    pub params_hash: String,
+#[serde(deny_unknown_fields)]
+pub struct Training {
+    /// SHA-256 of the JCS bytes of the artifact's `inputs` map.
+    pub dataset_sha256: String,
+    pub first_day: String,
+    pub last_day: String,
+    pub input_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Validation {
-    pub holdout_days: u32,
-    pub crps_diff_milli: i64,
+#[serde(deny_unknown_fields)]
+pub struct Evaluation {
+    /// `"kill_test"`, the artifact's only evaluation.
+    pub name: String,
+    pub source: String,
+    pub pass: bool,
+    pub gain_milli: i64,
     pub ci_lo_milli: i64,
     pub ci_hi_milli: i64,
 }

@@ -1,5 +1,6 @@
 //! The offline verifier (C002): Fable §5's eight checks, plus check 9 (C021,
-//! the peak block) and check 10 (C061, the market-implied block), over a published
+//! the peak block), check 10 (C061, the market-implied block) and check 11
+//! (ADR-006 design provenance: gate_hash; model record), over a published
 //! archive directory, from the files plus the pinned Ed25519 key and TSA
 //! chains alone. No network, no clock: every time compared is one the archive
 //! states (a receipt `timestamp`, a TSA genTime, a payload field).
@@ -26,7 +27,8 @@
 //! <dir>/errata/*.json      optional signed errata, one Receipt v1 per file,
 //!                          payload {"type": "wx.erratum", "covers": [<exact
 //!                          FAIL line>, …], "fact", "cause"}; never mixed
-//!                          into receipts/ (see [`apply_errata`])
+//!                          into receipts/; signed by the errata key, not
+//!                          the receipt key (see [`apply_errata`])
 //! ```
 //!
 //! Streams: a receipt whose payload has a `station` is in that station's
@@ -36,7 +38,10 @@
 //!
 //! [`verify`] runs every check and collects every failure, one line each,
 //! `FAIL <check> <name>: …`, plus `NOTE …` lines for what cannot be checked.
-//! Last, valid errata move the failure lines they name verbatim to `known`.
+//! A receipt with no TSA proof is a `NOTE degraded`, except a forecast or bet
+//! commit placed at or after [`TSA_REQUIRED_FROM`], which fails check 1.
+//! Last, valid errata (signed by the errata key, or one of the
+//! [`GRANDFATHERED_ERRATA`]) move the failure lines they name verbatim to `known`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,6 +62,71 @@ use crate::*;
 /// after its slot's decision_time. Five minutes covers the TSA round trip and
 /// a retry on the second TSA; "within seconds" is the target, not the bound.
 pub const COMMIT_BOUND_SECS: i64 = 300;
+
+/// Check 1's timestamp rule: from this instant on, every forecast and bet
+/// commit must carry an RFC 3161 token. A commit is placed by its
+/// decision_time (a bet commit by its forecast commit's); one at or after
+/// this with no token is `FAIL 1 tsa`, one before it stays `NOTE degraded`
+/// with a "(commit before the timestamp rule)" suffix. Only commits: other
+/// receipts without a token are still noted, never failed.
+pub const TSA_REQUIRED_FROM: &str = "2026-11-09T00:00:00.000Z";
+
+/// The pinned errata key (Ed25519, lowercase hex) [`verify`] passes to
+/// [`apply_errata`]: an erratum must be signed by it, not by the receipt key
+/// it excuses. None until the owner mints the key; then set from
+/// `deploy/errata.pub` (spec 030 T005). The CLI's `--errata-pubkey` overrides.
+pub const PINNED_ERRATA_PUBKEY: Option<&str> = None;
+
+/// Check 11's model-record rule (ADR-006 (d), Q2): from this instant on
+/// (RFC 3339 UTC), a model named by a forecast commit whose decision_time is
+/// at or after it must have a `wx.model_version` record. None until the owner
+/// sets the date; while None a model with no record prints nothing.
+pub const MODEL_RECORD_REQUIRED_FROM: Option<&str> = None;
+
+/// The errata accepted although the receipt key signed them, by exact
+/// (receipt_id, payload_hash). Published 2026-11-07 (spec 125 T011), signed by
+/// the day-record key before errata had their own key; the review of
+/// 2026-11-10 (S-2) closed that path for every other erratum (spec 030). An
+/// edited payload has another hash, so it is not on this list.
+pub const GRANDFATHERED_ERRATA: [(&str, &str); 4] = [
+    (
+        "01a1b726-c418-7623-a602-0077bf1182e2",
+        "0x585d639aed3340fcfe574e153eb3414ddb5862386b0e602706f34a2f432efb27",
+    ),
+    (
+        "01a1b726-c422-721f-b5a7-07e66eebc511",
+        "0xf0445f004e0482bf4b8ba33cf437ecbefd9a4ec48f8f86555bb7a3483befdb90",
+    ),
+    (
+        "01a1b726-c428-70f5-b797-57904533894e",
+        "0xc08fe57743d65237ca4f0ccafec8ed71845b268737494afcc328c2b39e0b7a21",
+    ),
+    (
+        "01a1b726-c42c-713a-ad68-92c0247f28a6",
+        "0xc36cd936c3920f19fe38aa575249c847c21eb6488ff4cc9992979d28e6c55bdd",
+    ),
+];
+
+/// Check 4's grace under `--as-of`: a commit's reveal is not due until this
+/// long after its station-day's close. Mirrors wx-run's `REVEAL_AFTER_SECS`
+/// (wx-run/src/reveal.rs): the runner signs no reveal before close + 300 s.
+/// At exactly close + this, the reveal is due (the same edge as check 3).
+pub const REVEAL_GRACE_SECS: i64 = 300;
+
+/// Check 5's grace under `--as-of`: a missing settlement is not a failure
+/// until this long after its expiration (see [`settlement_due`]). wx-run has
+/// no settle delay of its own: wx-run.timer starts the cycle every minute and
+/// each pass settles every station-day whose expiration has passed, retrying
+/// one that failed (say a TSA round trip) on the next minute. 300 s is five
+/// such passes, the same tolerance checks 3 and 4 give. Measured on the public
+/// record (2026-11-29, 152 settlements, 10-29..11-27): every one was signed
+/// 0.3 s to 8.0 s after its expiration.
+pub const SETTLE_GRACE_SECS: i64 = 300;
+
+/// The settlement backstop, mirrored from wx-run's `BACKSTOP_SECS`
+/// (wx-run/src/settle.rs): a station-day with no final CLI settles `void`
+/// one week after its LST end.
+pub const SETTLE_BACKSTOP_SECS: i64 = 7 * 86_400;
 
 /// Check 10's window on `market_implied.computed_at`: the book is read at
 /// decision time, so the block may be computed at most this long before the
@@ -302,20 +372,70 @@ pub struct StationConfig {
     /// check 9 notes the station and does not recompute its running max.
     #[serde(default)]
     pub lst_offset_hours: Option<i32>,
+    /// The settlement rule id wx-run settles this station's rows by, which
+    /// decides when a missing settlement falls due ([`settlement_due`]).
+    /// Absent: the CLI-latest-final-by-12:00Z rule every row is settled by
+    /// today. Only an id in [`SETTLEMENT_RULES`] parses.
+    #[serde(default)]
+    pub settlement_rule: Option<String>,
+}
+
+/// When a settlement rule's expiration falls, from the release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettleWindow {
+    /// The first 12:00Z at or after the release (7 AM EST / 8 AM EDT): the
+    /// rule every station-day is settled by on main today.
+    Noon12z,
+    /// The first 10:00 AM ET at or after the release (14:00Z EDT, 15:00Z
+    /// EST): GLOBALTEMPERATURE's expiration, for a TWC-settled row once
+    /// wx-run settles those by it (tm-weather#106, held).
+    TenAmEt,
+}
+
+/// The settlement rule ids the verifier knows, and the window each falls due
+/// by. **The ids are not decided**: they are option C of Fable r1 on
+/// tm-weather#92 (mechanism-named), and the names, with the order of #92 and
+/// #106, are Josh's. No `--stations` file and no receipt carries an id yet,
+/// so renaming one here is a one-line change until the first does.
+pub const SETTLEMENT_RULES: [(&str, SettleWindow); 2] = [
+    ("cli-latest-final-by-1200z/1", SettleWindow::Noon12z),
+    ("cli-first-final-by-10am-et/1", SettleWindow::TenAmEt),
+];
+
+impl StationConfig {
+    /// The window this station's settlement falls due by: absent rule id,
+    /// 12:00Z, as today.
+    pub fn settle_window(&self) -> SettleWindow {
+        self.settlement_rule
+            .as_deref()
+            .and_then(|id| SETTLEMENT_RULES.iter().find(|(k, _)| *k == id))
+            .map_or(SettleWindow::Noon12z, |(_, w)| *w)
+    }
 }
 
 /// Parse the CLI's `--stations` file: a JSON object keyed by station,
-/// `{"KMDW": {"nws_settled": true, "lst_offset_hours": -6}, "KDFW": {"nws_settled": false}}`.
-/// An unknown field is an error, not ignored.
+/// `{"KMDW": {"nws_settled": true, "lst_offset_hours": -6}, "KDFW": {"nws_settled": false}}`,
+/// with an optional `"settlement_rule"` id per station. An unknown field is an
+/// error, not ignored, and so is a `settlement_rule` not in
+/// [`SETTLEMENT_RULES`]: a verifier never guesses a window.
 ///
-/// ponytail: a JSON subset of wx-archive's stations.toml until that file lands.
+/// ponytail: a JSON subset of the root stations.toml (that file now exists; wx-archive/src/config.rs:1).
 pub fn parse_stations(json: &str) -> Result<Stations> {
-    serde_json::from_str(json).context(
-        "stations file is not {\"<station>\": {\"nws_settled\": bool, \"lst_offset_hours\"?: int}, …}",
-    )
+    let stations: Stations = serde_json::from_str(json).context(
+        "stations file is not {\"<station>\": {\"nws_settled\": bool, \"lst_offset_hours\"?: int, \"settlement_rule\"?: string}, …}",
+    )?;
+    for (station, c) in &stations {
+        if let Some(id) = &c.settlement_rule {
+            ensure!(
+                SETTLEMENT_RULES.iter().any(|(k, _)| k == id),
+                "stations file: {station}: unknown settlement_rule {id:?}"
+            );
+        }
+    }
+    Ok(stations)
 }
 
-/// Load `dir` and run all ten checks. `accept_unproven_schedule` is the
+/// Load `dir` and run all eleven checks. `accept_unproven_schedule` is the
 /// CLI's `--accept-unproven-schedule` (see [`check_schedules`]);
 /// `founder_pubkey_hex` its `--founder-pubkey` (see [`check_station_maps`]).
 pub fn verify_dir(
@@ -336,8 +456,9 @@ pub fn verify_dir(
     ))
 }
 
-/// All ten checks; every failure is collected, none stops the others. Then
-/// [`apply_errata`] moves erratum-covered failures to `known`.
+/// All eleven checks; every failure is collected, none stops the others. Then
+/// [`apply_errata`] moves erratum-covered failures to `known`, with
+/// [`PINNED_ERRATA_PUBKEY`] as the errata key.
 pub fn verify(
     a: &Archive,
     pubkey_hex: &str,
@@ -354,10 +475,15 @@ pub fn verify(
         accept_unproven_schedule,
         founder_pubkey_hex,
         None,
+        PINNED_ERRATA_PUBKEY,
     )
 }
 
-/// [`verify`] with the CLI's `--as-of` (unix ms, see [`check_schedules`]).
+/// [`verify`] with the CLI's `--as-of` (unix ms): a slot or reveal not yet
+/// due by then is a note, not a failure (see [`check_schedules`] and
+/// [`check_reveals`]); and its `--errata-pubkey` (see [`apply_errata`]).
+// ponytail: eight plain arguments, one per CLI flag; an options struct when a ninth comes.
+#[allow(clippy::too_many_arguments)]
 pub fn verify_as_of(
     a: &Archive,
     pubkey_hex: &str,
@@ -366,26 +492,32 @@ pub fn verify_as_of(
     accept_unproven_schedule: bool,
     founder_pubkey_hex: Option<&str>,
     as_of_ms: Option<i64>,
+    errata_pubkey_hex: Option<&str>,
 ) -> Report {
     let mut r = Report::default();
     let gen = check_signatures(a, pubkey_hex, chains_pem, &mut r);
     check_chains(a, &mut r);
     check_schedules(a, &gen, accept_unproven_schedule, as_of_ms, &mut r);
     check_station_maps(a, founder_pubkey_hex, &mut r);
-    check_reveals(a, &gen, &mut r);
-    check_settlements(a, &mut r);
+    check_reveals(a, &gen, as_of_ms, &mut r);
+    check_settlements(a, stations, as_of_ms, &mut r);
     check_nws(a, stations, &mut r);
     check_twc(a, &mut r);
     check_inputs(a, &mut r);
     check_peaks(a, stations, &mut r);
     check_market_implied(a, &mut r);
-    apply_errata(a, pubkey_hex, &mut r);
+    check_venue(a, &mut r);
+    check_provenance(a, &gen, MODEL_RECORD_REQUIRED_FROM, &mut r);
+    apply_errata(a, pubkey_hex, errata_pubkey_hex, &mut r);
     r
 }
 
-/// An erratum's body if its receipt verifies, is signed by the pinned key
-/// (`want`, lowercase hex) and its payload is a `wx.erratum`.
-fn erratum_body(e: &Erratum, want: &str) -> Result<ErratumBody> {
+/// An erratum's body if its receipt verifies, is signed by the errata key
+/// (`errata`, lowercase hex) or is grandfathered under the receipt key
+/// (`receipt`), and its payload is a `wx.erratum`. Ok(None): signed by the
+/// receipt key and not grandfathered, so not accepted. Err: a bad file, or a
+/// third key's signature.
+fn erratum_body(e: &Erratum, receipt: &str, errata: Option<&str>) -> Result<Option<ErratumBody>> {
     if let Some(err) = &e.load_err {
         return Err(anyhow!("{err}"));
     }
@@ -394,7 +526,12 @@ fn erratum_body(e: &Erratum, want: &str) -> Result<ErratumBody> {
         .decode(&v.public_key)
         .map(hex::encode)
         .unwrap_or_default();
-    ensure!(got == want, "signed by key {got}, not the pinned key");
+    let by_errata_key = errata == Some(got.as_str());
+    ensure!(
+        by_errata_key || got == receipt,
+        "signed by key {got}, not the errata key"
+    );
+    // A bad body fails under either key, before the grandfather question.
     let body: ErratumBody = serde_json::from_value(e.raw["payload"].clone())
         .context("payload is not {type, covers, fact, cause}")?;
     ensure!(
@@ -402,27 +539,51 @@ fn erratum_body(e: &Erratum, want: &str) -> Result<ErratumBody> {
         "payload type {:?}, not wx.erratum",
         body.ty
     );
-    Ok(body)
+    // payload_hash was checked against the payload by receipt_v1::verify.
+    let hash = e.raw["payload_hash"].as_str().unwrap_or_default();
+    let grandfathered = GRANDFATHERED_ERRATA.contains(&(v.receipt_id.as_str(), hash));
+    Ok((by_errata_key || grandfathered).then_some(body))
 }
 
 /// Errata are a view, not a rewrite: run after every check, they never touch
 /// `receipts/`. A failure line moves to `known` only when it EXACTLY equals a
-/// `covers` entry of an erratum that verifies under the pinned key, so a
-/// reworded check or another row cannot be masked (fails closed). An erratum
-/// that does not verify is `FAIL 1 erratum` and covers nothing; those lines
+/// `covers` entry of an accepted erratum, so a reworded check or another row
+/// cannot be masked (fails closed). Accepted means signed by the errata key
+/// (`errata_pubkey_hex`), or by the receipt key with an exact
+/// (receipt_id, payload_hash) in [`GRANDFATHERED_ERRATA`]: the audited key
+/// may not sign its own failures away (spec 030 S-2). Any other receipt-key
+/// erratum is one `NOTE erratum <id>: signed by the receipt key, not
+/// accepted` and covers nothing. An erratum that does not verify, or is
+/// signed by a third key, is `FAIL 1 erratum` and covers nothing; those lines
 /// are added after matching, so no erratum can cover them.
-pub fn apply_errata(a: &Archive, pubkey_hex: &str, r: &mut Report) {
+pub fn apply_errata(
+    a: &Archive,
+    pubkey_hex: &str,
+    errata_pubkey_hex: Option<&str>,
+    r: &mut Report,
+) {
     let want = pubkey_hex.trim().to_ascii_lowercase();
+    // An errata key equal to the receipt key would be no separate key at all
+    // (the CLI refuses it); treat it as none, so the guard holds for callers too.
+    let errata = errata_pubkey_hex
+        .map(|k| k.trim().to_ascii_lowercase())
+        .filter(|k| *k != want);
     let mut bad = Vec::new();
     for e in &a.errata {
-        let body = match erratum_body(e, &want) {
-            Ok(b) => b,
+        let id = e.raw["receipt_id"].as_str().unwrap_or(&e.file);
+        let body = match erratum_body(e, &want, errata.as_deref()) {
+            Ok(Some(b)) => b,
+            Ok(None) => {
+                r.notes.push(format!(
+                    "NOTE erratum {id}: signed by the receipt key, not accepted"
+                ));
+                continue;
+            }
             Err(err) => {
                 bad.push(format!("{}: {err:#}", e.file));
                 continue;
             }
         };
-        let id = e.raw["receipt_id"].as_str().unwrap_or(&e.file);
         for line in &body.covers {
             match r.failures.iter().position(|f| f == line) {
                 Some(i) => {
@@ -448,7 +609,10 @@ fn receipt_id(rec: &Rec) -> &str {
 /// Check 1: every receipt verifies under receipt_v1 AND is signed by the
 /// pinned key (a valid signature by any other key fails); every rfc3161 proof
 /// verifies under one of the pinned chains. Returns the verified genTimes
-/// (unix s) by payload_hash; a receipt without one is degraded, not failed.
+/// (unix s) by payload_hash. A receipt without a proof is degraded, not
+/// failed, with one exception: a forecast or bet commit whose decision_time
+/// (a bet's: its forecast commit's) is at or after [`TSA_REQUIRED_FROM`]
+/// fails `tsa`, as does a commit with no decision_time to place.
 pub fn check_signatures(
     a: &Archive,
     pubkey_hex: &str,
@@ -487,10 +651,51 @@ pub fn check_signatures(
                 "tsa",
                 format!("{id}: unknown proof method {:?}", p.method),
             ),
-            _ => r.notes.push(format!("NOTE degraded: {id}")),
+            _ => match commit_decision_time(a, rec) {
+                None => r.notes.push(format!("NOTE degraded: {id}")),
+                Some(dt) => match (dt.and_then(unix_ms), unix_ms(TSA_REQUIRED_FROM)) {
+                    (Some(t), Some(cut)) if t < cut => r.notes.push(format!(
+                        "NOTE degraded: {id} (commit before the timestamp rule)"
+                    )),
+                    (Some(_), _) => r.fail(
+                        1,
+                        "tsa",
+                        format!(
+                            "{id}: commit has no RFC 3161 token; decision_time {} is at or \
+                             after the timestamp rule ({TSA_REQUIRED_FROM})",
+                            dt.unwrap_or_default()
+                        ),
+                    ),
+                    (None, _) => r.fail(
+                        1,
+                        "tsa",
+                        format!(
+                            "{id}: commit has no RFC 3161 token and no decision_time \
+                             to place before the timestamp rule"
+                        ),
+                    ),
+                },
+            },
         }
     }
     gen
+}
+
+/// For a forecast or bet commit, `Some` of the decision_time that places it
+/// against [`TSA_REQUIRED_FROM`]: its own, or for a bet its forecast commit's
+/// via `reveal_commit_ref` (`Some(None)` when that resolves to none). `None`
+/// for every other receipt.
+fn commit_decision_time<'a>(a: &'a Archive, rec: &'a Rec) -> Option<Option<&'a str>> {
+    match &rec.payload.body {
+        Body::ForecastCommit(fc) => Some(Some(&fc.decision_time)),
+        Body::BetCommit(bc) => Some(a.get(&bc.reveal_commit_ref).and_then(
+            |f| match &f.payload.body {
+                Body::ForecastCommit(fc) => Some(fc.decision_time.as_str()),
+                _ => None,
+            },
+        )),
+        _ => None,
+    }
 }
 
 /// The genTime (unix s) of an rfc3161 `proof` for `receipt`: its imprint must
@@ -938,6 +1143,22 @@ fn closes(a: &Archive) -> BTreeMap<(&str, &str), Option<i64>> {
     m
 }
 
+/// The signed `close_utc` string that [`closes`] resolved to `close` for `day`.
+fn close_str<'a>(a: &'a Archive, day: (&str, &str), close: i64) -> &'a str {
+    a.receipts
+        .iter()
+        .find_map(|rec| match &rec.payload.body {
+            Body::Schedule(s)
+                if (s.station.as_str(), s.climate_day.as_str()) == day
+                    && unix_ms(&s.close_utc) == Some(close) =>
+            {
+                Some(s.close_utc.as_str())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
 /// Check 4: every forecast and bet commit has exactly one reveal of its kind
 /// whose recomputed [`commitment`] is the committed one, revealed after the
 /// commit and after the climate day's close (receipt `timestamp`, and TSA
@@ -946,7 +1167,18 @@ fn closes(a: &Archive) -> BTreeMap<(&str, &str), Option<i64>> {
 /// The close is the `close_utc` signed in that station-day's wx.schedule. No
 /// schedule, or a close that does not parse, fails (closed): with no close
 /// there is no proof the reveal came after it.
-pub fn check_reveals(a: &Archive, gen: &BTreeMap<String, i64>, r: &mut Report) {
+///
+/// `as_of_ms` (the CLI's `--as-of`): a commit with no reveal whose close +
+/// [`REVEAL_GRACE_SECS`] is after it is not due yet, so it is a note
+/// `PENDING 4 reveal: <label>: reveal due after <close_utc>`, not a failure.
+/// Without a parseable close, with 2+ reveals or with no `as_of_ms`, it fails
+/// as before.
+pub fn check_reveals(
+    a: &Archive,
+    gen: &BTreeMap<String, i64>,
+    as_of_ms: Option<i64>,
+    r: &mut Report,
+) {
     let closes = closes(a);
     for rv in &a.receipts {
         if let Some(cr) = reveal_ref(&rv.payload.body) {
@@ -986,6 +1218,17 @@ pub fn check_reveals(a: &Archive, gen: &BTreeMap<String, i64>, r: &mut Report) {
             .filter(|x| reveal_ref(&x.payload.body) == Some(c.hash.as_str()))
             .collect();
         let [rv] = reveals[..] else {
+            if let (true, Some(t), Some(k)) = (reveals.is_empty(), as_of_ms, day) {
+                if let Some(Some(close)) = closes.get(&k) {
+                    if close + REVEAL_GRACE_SECS * 1000 > t {
+                        r.notes.push(format!(
+                            "PENDING 4 reveal: {label}: reveal due after {}",
+                            close_str(a, k, *close)
+                        ));
+                        continue;
+                    }
+                }
+            }
             r.fail(
                 4,
                 "reveal",
@@ -1094,9 +1337,24 @@ pub fn check_reveals(a: &Archive, gen: &BTreeMap<String, i64>, r: &mut Report) {
 ///   outcome no_bet) must be all zero, and for Buy bets gross and fee are
 ///   recomputed from the fills of EVERY bet on its Accepts (see [`fill_pnl`]),
 ///   so the ledger total is the sum of recomputed values.
-pub fn check_settlements(a: &Archive, r: &mut Report) {
+///
+/// `as_of_ms` (the CLI's `--as-of`): a missing settlement whose
+/// [`settlement_due`] + [`SETTLE_GRACE_SECS`] is after it is not due yet, so
+/// it is a note `PENDING 5 settlement: <what>: settlement due after <due>
+/// (<why>)` (with `unsettled bet <order>: ` before `settlement` for a bet),
+/// not a failure. Without `--as-of`, without the station's `lst_offset_hours` in
+/// `stations`, or once due + grace is reached, it fails as before. Only a
+/// missing settlement can be pending; a reveal listed twice never is.
+pub fn check_settlements(a: &Archive, stations: &Stations, as_of_ms: Option<i64>, r: &mut Report) {
     let bodies = || a.receipts.iter().map(|x| (x, &x.payload.body));
     let fail = |r: &mut Report, msg: String| r.fail(5, "settlement", msg);
+    // Some(due) when `fr`'s missing settlement is not due by `as_of_ms`.
+    let pending = |fr: &ForecastReveal| {
+        let t = as_of_ms?;
+        settlement_due(a, stations, &fr.station, &fr.climate_day)
+            .filter(|(due, _)| due + SETTLE_GRACE_SECS * 1000 > t)
+            .map(|(due, why)| format!("settlement due after {} ({})", iso_ms(due), why.why()))
+    };
     // How many settlements list each reveal: an Accept settled twice would
     // count its P&L twice in the sum below.
     let mut listed: BTreeMap<&str, usize> = BTreeMap::new();
@@ -1147,10 +1405,15 @@ pub fn check_settlements(a: &Archive, r: &mut Report) {
         bets.entry(fr_rec.hash.as_str()).or_default().push(br);
         // Kept in the old wording too, so a reader grepping either finds it.
         match listed.get(fr_rec.hash.as_str()).copied().unwrap_or(0) {
-            0 => fail(
-                r,
-                format!("{what}: missing settlement: unsettled bet {coid}"),
-            ),
+            0 => match pending(fr) {
+                Some(due) => r.notes.push(format!(
+                    "PENDING 5 settlement: {what}: unsettled bet {coid}: {due}"
+                )),
+                None => fail(
+                    r,
+                    format!("{what}: missing settlement: unsettled bet {coid}"),
+                ),
+            },
             1 => {}
             n => fail(
                 r,
@@ -1180,7 +1443,12 @@ pub fn check_settlements(a: &Archive, r: &mut Report) {
             fail(r, format!("Accept {}: no wx.bet.commit", fr.slot_id));
         }
         if !listed.contains_key(rec.hash.as_str()) {
-            fail(r, format!("{}: missing settlement", what(fr)));
+            match pending(fr) {
+                Some(due) => r
+                    .notes
+                    .push(format!("PENDING 5 settlement: {}: {due}", what(fr))),
+                None => fail(r, format!("{}: missing settlement", what(fr))),
+            }
         }
     }
     let mut sum: i128 = 0;
@@ -1314,6 +1582,157 @@ pub fn check_settlements(a: &Archive, r: &mut Report) {
             ),
         );
     }
+}
+
+/// When `station`'s `climate_day` settlement falls due, unix ms, by wx-run's
+/// own rule (wx-run/src/settle.rs module doc; docs/settlement.md §1.4 and
+/// §2.3): the expiration is the first 12:00Z at or after the release (the
+/// first final `cli` manifest row for the station-day with a stated maximum,
+/// by first_seen in whole seconds), or the backstop (LST end + 7 days) if
+/// sooner or if no final is archived; never before the first 12:00Z at or
+/// after the LST end, since no final is released before the day ends.
+///
+/// The LST end comes from `stations` (`lst_offset_hours`), never the
+/// archive; without it this is None and a missing settlement fails. A `cli`
+/// row in the window whose body cannot be read or parsed may be the release,
+/// so the due time falls back to the rule's earliest expiration (12:00Z, or
+/// 10:00 AM ET under that rule): unread bytes never lengthen the window.
+fn settlement_due(
+    a: &Archive,
+    stations: &Stations,
+    station: &str,
+    day: &str,
+) -> Option<(i64, Due)> {
+    let cfg = stations.get(station)?;
+    let lst = cfg.lst_offset_hours?;
+    // The row's rule decides the expiration (Fable r1 MEDIUM 1 on #106): a
+    // TWC row settled by the first final at 10:00 AM ET is not missing
+    // between 12:05Z and 14:05Z/15:05Z.
+    let window = cfg.settle_window();
+    let expires = |t: i64| match window {
+        SettleWindow::Noon12z => noon_at_or_after_ms(t),
+        SettleWindow::TenAmEt => ten_am_et_at_or_after_ms(t),
+    };
+    let cd = climate_day(day)?;
+    let day_end = unix_ms(day)? + 86_400_000 - i64::from(lst) * 3_600_000;
+    let backstop = day_end + SETTLE_BACKSTOP_SECS * 1000;
+    let earliest = expires(day_end);
+    let unread = match window {
+        SettleWindow::Noon12z => Due::Unread,
+        SettleWindow::TenAmEt => Due::UnreadTenAmEt,
+    };
+    let mut release: Option<i64> = None;
+    for m in a.manifest.iter().filter(|m| m.source == "cli") {
+        // A final first seen before the LST end cannot be the day's; one
+        // after the backstop no longer moves the expiration.
+        let Some(seen) = unix_ms(&m.first_seen).filter(|t| (day_end..=backstop).contains(t)) else {
+            continue;
+        };
+        let Ok(body) = a.product(&m.sha256) else {
+            return Some((earliest, unread));
+        };
+        if !cli_names_station(&body, station) {
+            continue;
+        }
+        let Ok(cli) = parse_cli(&body) else {
+            return Some((earliest, unread));
+        };
+        if cli.kind == CliKind::Final && cli.climate_day == cd && cli.max_f.is_some() {
+            release = Some(release.map_or(seen, |r| r.min(seen)));
+        }
+    }
+    // wx-run compares in whole seconds: a release at 12:00:00.500Z expires
+    // at that same 12:00Z.
+    Some(match release {
+        None => (backstop, Due::Backstop),
+        Some(t) => {
+            let exp = expires(t.div_euclid(1000) * 1000).min(backstop);
+            let why = match window {
+                SettleWindow::Noon12z => Due::Final,
+                SettleWindow::TenAmEt => Due::FinalTenAmEt,
+            };
+            (exp.max(earliest), why)
+        }
+    })
+}
+
+/// Why [`settlement_due`] chose its time, said on the PENDING line.
+#[derive(Clone, Copy)]
+enum Due {
+    /// 12:00Z after the archived final CLI (or the backstop, if sooner).
+    Final,
+    /// 10:00 AM ET after the archived final CLI (or the backstop, if
+    /// sooner): a row whose `settlement_rule` is the 10 AM ET one.
+    FinalTenAmEt,
+    /// No final CLI archived: the backstop.
+    Backstop,
+    /// An in-window `cli` row could not be read: the earliest 12:00Z.
+    Unread,
+    /// The same, for a row whose `settlement_rule` is the 10 AM ET one: the
+    /// earliest 10:00 AM ET.
+    UnreadTenAmEt,
+}
+
+impl Due {
+    fn why(self) -> &'static str {
+        match self {
+            Due::Final => "12:00Z after the final CLI",
+            Due::FinalTenAmEt => "10:00 AM ET after the final CLI",
+            Due::Backstop => "no final CLI archived yet, so the backstop",
+            Due::Unread => "a cli row could not be read, so the earliest 12:00Z",
+            Due::UnreadTenAmEt => "a cli row could not be read, so the earliest 10:00 AM ET",
+        }
+    }
+}
+
+/// The first 12:00Z at or after `t`, unix ms (wx-run's `noon_at_or_after`).
+fn noon_at_or_after_ms(t: i64) -> i64 {
+    let noon = t.div_euclid(86_400_000) * 86_400_000 + 12 * 3_600_000;
+    if noon >= t {
+        noon
+    } else {
+        noon + 86_400_000
+    }
+}
+
+/// The first 10:00 AM US Eastern at or after `t`, unix ms (wx-run's
+/// `ten_am_et_at_or_after`, tm-weather#106): 14:00Z on a day under US DST
+/// (second Sunday of March to first Sunday of November, as a whole UTC
+/// date, like wx-run's `local_offset_hours`), else 15:00Z.
+fn ten_am_et_at_or_after_ms(t: i64) -> i64 {
+    let day = t.div_euclid(DAY_MS);
+    for d in [day, day + 1] {
+        let at = d * DAY_MS + (if us_dst(d) { 14 } else { 15 }) * 3_600_000;
+        if at >= t {
+            return at;
+        }
+    }
+    unreachable!("10 AM ET of the next UTC date is after any instant of today")
+}
+
+/// True when UTC date `d` (days since 1970-01-01) is under US DST.
+fn us_dst(d: i64) -> bool {
+    let date = date_of_day(d);
+    let year = date.get(..4).unwrap_or("1970");
+    // The nth Sunday of `month`; 1970-01-01 was a Thursday (weekday 4).
+    let sunday = |month: &str, n: i64| {
+        let first = unix_ms(&format!("{year}-{month}-01")).map_or(0, |ms| ms / DAY_MS);
+        first + (7 - (first + 4).rem_euclid(7)) % 7 + 7 * (n - 1)
+    };
+    (sunday("03", 2)..sunday("11", 1)).contains(&d)
+}
+
+/// Unix ms as `YYYY-MM-DDTHH:MM:SS.mmmZ`, the form the receipts sign.
+fn iso_ms(t: i64) -> String {
+    let (days, ms) = (t.div_euclid(86_400_000), t.rem_euclid(86_400_000));
+    format!(
+        "{}T{:02}:{:02}:{:02}.{:03}Z",
+        date_of_day(days),
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
 }
 
 /// (gross, fee) in cents of Buy bets from their fills: won pays
@@ -1542,6 +1961,12 @@ pub fn check_twc(a: &Archive, r: &mut Report) {
 /// reveal's own field, which the agent could move later). A reveal with no
 /// scheduled slot is skipped: check 3 already fails it.
 ///
+/// Per input, ADR-004: `issued_at` and `age_s` are both present or both
+/// absent, `issued_at` is canonical, and `age_s` is the scheduled
+/// decision_time minus it in whole seconds (floor). `feed_received_at` is
+/// the feed's claim: only its form is checked, canonical
+/// `YYYY-MM-DDTHH:MM:SSZ` as the runner writes it (`utc_seconds`).
+///
 /// A refusal that lists `evidence_inputs` (the health gate's) must have
 /// `evidence_hash` = sha256 of them joined by "\n"; one with none (every
 /// other rule's) hashes evidence this archive does not hold, so is skipped.
@@ -1616,6 +2041,49 @@ pub fn check_inputs(a: &Archive, r: &mut Report) {
                         ),
                     ),
                     Some(_) => {}
+                },
+            }
+            if let Some(t) = &i.feed_received_at {
+                // Whole seconds only: the runner never writes milliseconds here.
+                if t.len() != 20 || unix_ms(t).is_none() {
+                    r.fail(
+                        8,
+                        "inputs",
+                        format!(
+                            "{what}: feed_received_at {t} is not a canonical RFC 3339 UTC timestamp"
+                        ),
+                    );
+                }
+            }
+            // ADR-004: `issued_at` and `age_s` come as a pair, and the age is
+            // the scheduled decision_time minus issued_at in whole seconds
+            // (floor; may be negative). Old receipts carry neither: no check.
+            match (&i.issued_at, i.age_s) {
+                (None, None) => {}
+                (None, Some(n)) => {
+                    r.fail(8, "inputs", format!("{what}: age_s {n} without issued_at"))
+                }
+                (Some(t), None) => {
+                    r.fail(8, "inputs", format!("{what}: issued_at {t} without age_s"))
+                }
+                (Some(t), Some(n)) => match unix_ms(t) {
+                    None => r.fail(
+                        8,
+                        "inputs",
+                        format!("{what}: issued_at {t} is not a canonical RFC 3339 UTC timestamp"),
+                    ),
+                    Some(iss) => {
+                        let m = (due_ms - iss).div_euclid(1000);
+                        if n != m {
+                            r.fail(
+                                8,
+                                "inputs",
+                                format!(
+                                    "{what}: age_s {n} is not decision_time {due} - issued_at {t} ({m} s)"
+                                ),
+                            );
+                        }
+                    }
                 },
             }
         }
@@ -1960,17 +2428,233 @@ fn check_bet_peaks(a: &Archive, r: &mut Report) {
 ///   (inclusive) the slot's scheduled decision_time, taken from the Schedule,
 ///   not the reveal, whose decision_time the agent writes itself.
 ///
-/// A reveal without the block is skipped (receipts from before C060), as is
-/// a bet with no `market_implied_ref`.
+/// ADR-004 adds, where the field is present: (f) `recommend.bracket_idx` is
+/// in `brackets` and `recommend.limit_cents` in 1..=99, on every reveal, and
+/// on an Accept `recommend` is the Accept's (side, bracket_idx, limit_cents); and,
+/// on one with the block, (g) `market_implied_absent` is absent and (h)
+/// `bracket_p_bp` has one row per `brackets` row.
+///
+/// A reveal without the block is skipped for (a)-(e), (g) and (h) (receipts
+/// from before C060), as is a bet with no `market_implied_ref`.
+/// Venue parity (spec 027 decision 16), where `venue` is present (receipts
+/// signed before it have none and are skipped): it is [`VENUE_KALSHI`] or
+/// [`VENUE_OTHER`], nothing else, and a reveal that says `other` carries none
+/// of the venue-derived members (`market_implied`, `recommend`,
+/// `market_implied_absent`, `clock_offset_ms`). Fails closed, so a reader can
+/// check the runner's guard rather than trust it.
+pub fn check_venue(a: &Archive, r: &mut Report) {
+    for rec in &a.receipts {
+        for msg in venue_problems(&rec.payload.body) {
+            r.fail(10, "venue", msg);
+        }
+    }
+}
+
+/// The agent's own refusal codes: its data, clock, model, runner, schedule,
+/// NBM-guard and health codes, never one that describes a book or a venue's
+/// market. A `wx.bet.refused` that says `venue: other` may carry only these
+/// (Fable r1 L1 on #140). An allowlist, so a code added later is refused
+/// beside `other` until it is listed here. Mirrors tm-crawl's `WX_CODES`
+/// minus its `book_derived` codes, plus the runner's two model codes that list
+/// does not name.
+pub const AGENT_OWN_CODES: &[&str] = &[
+    "archive",
+    "archive_unreadable",
+    "belief_out_of_range",
+    "calibration_not_passed",
+    "cap_exhausted",
+    "clock",
+    "clock_offset",
+    "corrected",
+    "daily_loss_exceeded",
+    "health_do_not_settle",
+    "invalid_input",
+    "jump",
+    "maintenance_dollar",
+    "missed_slot",
+    "model",
+    "model_failed_kill_test",
+    "model_research_only",
+    "nbm_header_unreadable",
+    "nbm_older_than_90m",
+    "nbm_version_changed",
+    "nbm_version_held",
+    "neighbour_disagrees",
+    "neighbour_diverges",
+    "no_base_forecast",
+    "no_market_list",
+    "no_model",
+    "no_model_record",
+    "non_finite_input",
+    "obs_corrected",
+    "obs_jump",
+    "obs_maintenance_dollar",
+    "obs_nbm_version_changed",
+    "obs_neighbour_disagrees",
+    "obs_report_missing",
+    "obs_t_group_disagrees",
+    "open_exposure_exceeded",
+    "report_missing",
+    "runner",
+    "schedule",
+    "schedule_unproven",
+    "series_mismatch",
+    "stale_input",
+    "station_day_accepts_exceeded",
+    "t_group_disagrees",
+    "tgroup_disagrees",
+    "too_close_to_close",
+    "too_far_from_close",
+    "win_prob_below_min",
+];
+
+/// [`check_venue`]'s findings for one body; empty when it passes.
+pub fn venue_problems(body: &Body) -> Vec<String> {
+    let (slot, venue) = match body {
+        Body::ForecastReveal(fr) => (&fr.slot_id, fr.venue.as_deref()),
+        Body::BetRefused(br) => (&br.slot_id, br.venue.as_deref()),
+        _ => return vec![],
+    };
+    let mut out = vec![];
+    match venue {
+        None | Some(VENUE_KALSHI) => {}
+        Some(VENUE_OTHER) => match body {
+            Body::ForecastReveal(fr) => {
+                for (name, present) in [
+                    ("market_implied", fr.market_implied.is_some()),
+                    ("recommend", fr.recommend.is_some()),
+                    ("market_implied_absent", fr.market_implied_absent.is_some()),
+                    ("clock_offset_ms", fr.clock_offset_ms.is_some()),
+                    (
+                        "peak.limit_price_cents",
+                        fr.peak
+                            .as_ref()
+                            .is_some_and(|p| p.limit_price_cents.is_some()),
+                    ),
+                    (
+                        "peak.count",
+                        fr.peak.as_ref().is_some_and(|p| p.count.is_some()),
+                    ),
+                ] {
+                    if present {
+                        out.push(format!("{slot}: venue other, but {name} is present"));
+                    }
+                }
+                // The decision is book-derived (an Accept's limit is the ask;
+                // a Reject can name a book code): beside `other` the only
+                // decision is `Reject{venue, venue}` (Fable r1 M1 on #140).
+                let withheld = matches!(&fr.decision,
+                    Decision::Reject { rule_id, reason_code } if rule_id == "venue" && reason_code == "venue");
+                if !withheld {
+                    out.push(format!(
+                        "{slot}: venue other, but the decision is not Reject{{venue, venue}}"
+                    ));
+                }
+            }
+            Body::BetRefused(br) => {
+                // Codes are not echoed: a refused one is not on the allowlist.
+                for (name, code) in [("rule_id", &br.rule_id), ("reason_code", &br.reason_code)] {
+                    if !AGENT_OWN_CODES.contains(&code.as_str()) {
+                        out.push(format!(
+                            "{slot}: venue other, but {name} is not one of the agent's own codes"
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        },
+        // The value is not echoed: it is not a closed code.
+        Some(_) => out.push(format!("{slot}: venue is neither kalshi nor other")),
+    }
+    out
+}
+
 pub fn check_market_implied(a: &Archive, r: &mut Report) {
     for rec in &a.receipts {
         let Body::ForecastReveal(fr) = &rec.payload.body else {
             continue;
         };
+        let slot = &fr.slot_id;
+        // ADR-004: `recommend` is checked for range on every reveal, with or
+        // without the block; it is not recomputed (the book is not archived).
+        if let Some(rc) = &fr.recommend {
+            let in_range =
+                (rc.bracket_idx as usize) < fr.brackets.len() && (1..=99).contains(&rc.limit_cents);
+            if rc.bracket_idx as usize >= fr.brackets.len() {
+                r.fail(
+                    10,
+                    "market_implied",
+                    format!(
+                        "{slot}: recommend.bracket_idx {} out of range, brackets has {}",
+                        rc.bracket_idx,
+                        fr.brackets.len()
+                    ),
+                );
+            }
+            if !(1..=99).contains(&rc.limit_cents) {
+                r.fail(
+                    10,
+                    "market_implied",
+                    format!(
+                        "{slot}: recommend.limit_cents {} not in 1..=99",
+                        rc.limit_cents
+                    ),
+                );
+            }
+            // On an Accept the runner publishes `recommend` only as the bet's
+            // own (side, bracket, limit) (ADR-004 Q1 pick), so anything else
+            // fails closed. Non-Accepts are RECOMMEND_ON_REJECT's call, not
+            // checked here. An out-of-range one has already failed above.
+            if let Decision::Accept {
+                side,
+                bracket_idx,
+                limit_cents,
+                ..
+            } = &fr.decision
+            {
+                if in_range
+                    && (rc.side, rc.bracket_idx, rc.limit_cents)
+                        != (*side, *bracket_idx, *limit_cents)
+                {
+                    r.fail(
+                        10,
+                        "market_implied",
+                        format!(
+                            "{slot}: recommend {:?} bracket {} at {} is not the Accept's {side:?} bracket {bracket_idx} at {limit_cents}",
+                            rc.side, rc.bracket_idx, rc.limit_cents
+                        ),
+                    );
+                }
+            }
+        }
         let Some(m) = fr.market_implied.as_deref() else {
             continue;
         };
-        let slot = &fr.slot_id;
+        // ADR-004: `market_implied_absent` says why the block is missing, so
+        // it never rides with one; and `bracket_p_bp[i]` is `brackets[i]`, so
+        // the two lists have the same length (a bracket row names no ticker,
+        // so the order itself cannot be checked).
+        if let Some(why) = fr.market_implied_absent {
+            r.fail(
+                10,
+                "market_implied",
+                format!(
+                    "{slot}: market_implied present with market_implied_absent {}",
+                    why.as_str()
+                ),
+            );
+        }
+        if m.bracket_p_bp.len() != fr.brackets.len() {
+            r.fail(
+                10,
+                "market_implied",
+                format!(
+                    "{slot}: bracket_p_bp has {} rows, brackets has {}",
+                    m.bracket_p_bp.len(),
+                    fr.brackets.len()
+                ),
+            );
+        }
         r.notes.push(format!(
             "NOTE derived: {slot}: market_implied is derived from the Kalshi book, which is not archived; checked for internal consistency only, not against Kalshi"
         ));
@@ -2098,6 +2782,121 @@ pub fn check_market_implied(a: &Archive, r: &mut Report) {
             Some(Err(e)) => r.fail(10, "market_implied", format!("{what}: market_implied_hash: {e:#}")),
         }
     }
+}
+
+/// Check 11 (ADR-006 (d)), design provenance. gate_hash: a forecast commit
+/// that carries one must carry a SHA-256 as 64 lowercase hex; a commit from
+/// before the field existed has none and is not checked. The bytes it names
+/// are not public, so only the form is checked.
+///
+/// model_record: per `wx_model_sha` named by a commit's
+/// `agent.wx_model_version`, at most one `wx.model_version` record; its time
+/// (TSA genTime from `gen`, check 1's map, else the receipt `timestamp`) must
+/// be before, and its `effective_from` not after, the decision_time of the
+/// earliest commit naming it. A model with no record fails only when
+/// `required_from` (RFC 3339 UTC; [`verify`] passes
+/// [`MODEL_RECORD_REQUIRED_FROM`]) is set and a commit naming it is at or
+/// after it.
+pub fn check_provenance(
+    a: &Archive,
+    gen: &BTreeMap<String, i64>,
+    required_from: Option<&str>,
+    r: &mut Report,
+) {
+    // sha -> (earliest commit (ms, slot_id, decision_time), latest commit ms).
+    let mut named: BTreeMap<&str, ((i64, &str, &str), i64)> = BTreeMap::new();
+    for rec in &a.receipts {
+        let Body::ForecastCommit(c) = &rec.payload.body else {
+            continue;
+        };
+        // A non-canonical decision_time is check 8's failure; it places nothing here.
+        if let Some(t) = unix_ms(&c.decision_time) {
+            let first = (t, c.slot_id.as_str(), c.decision_time.as_str());
+            let e = named
+                .entry(c.agent.wx_model_version.as_str())
+                .or_insert((first, t));
+            e.0 = e.0.min(first);
+            e.1 = e.1.max(t);
+        }
+        let Some(h) = c.gate_hash.as_deref() else {
+            continue;
+        };
+        let hex64 = h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !hex64 {
+            r.fail(
+                11,
+                "gate_hash",
+                format!("{}: not 64 lowercase hex", receipt_id(rec)),
+            );
+        }
+    }
+    let required_ms = required_from.and_then(unix_ms);
+    for (sha, ((first_ms, slot, due), last_ms)) in named {
+        let records: Vec<(&Rec, &ModelVersion)> = a
+            .receipts
+            .iter()
+            .filter_map(|rec| match &rec.payload.body {
+                Body::ModelVersion(m) if m.wx_model_sha == sha => Some((rec, m)),
+                _ => None,
+            })
+            .collect();
+        match records[..] {
+            [] => {
+                if required_ms.is_some_and(|req| last_ms >= req) {
+                    r.fail(
+                        11,
+                        "model_record",
+                        format!("{sha}: no wx.model_version record"),
+                    );
+                }
+            }
+            [(rec, m)] => {
+                let (t_ms, t) = match gen.get(&rec.hash) {
+                    Some(&g) => (g.saturating_mul(1000), rfc3339_of_secs(g)),
+                    None => (
+                        rec.ts_ms,
+                        rec.raw["timestamp"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                    ),
+                };
+                if t_ms >= first_ms {
+                    r.fail(
+                        11,
+                        "model_record",
+                        format!("{sha}: record at {t} is not before the first commit naming it ({slot} at {due})"),
+                    );
+                }
+                // Fail closed: an effective_from that is not RFC 3339 UTC cannot be placed before the commit.
+                let e = &m.effective_from;
+                if unix_ms(e).is_none_or(|e| e > first_ms) {
+                    r.fail(
+                        11,
+                        "model_record",
+                        format!("{sha}: effective_from {e} is after the first commit naming it ({slot})"),
+                    );
+                }
+            }
+            _ => r.fail(
+                11,
+                "model_record",
+                format!("{sha}: {} records", records.len()),
+            ),
+        }
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ` of `secs` since 1970-01-01 UTC.
+fn rfc3339_of_secs(secs: i64) -> String {
+    let s = secs.rem_euclid(86_400);
+    format!(
+        "{}T{:02}:{:02}:{:02}Z",
+        date_of_day(secs.div_euclid(86_400)),
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
 }
 
 /// (d) of [`check_peaks`]: NOTE `outcome known` when `c` is the final CLI for
@@ -2332,6 +3131,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settle_noon_and_iso_match_wx_run() {
+        let t = |s: &str| unix_ms(s).unwrap();
+        // A noon is its own expiration; a millisecond later is the next day's.
+        let noon = t("2026-11-29T12:00:00Z");
+        assert_eq!(noon_at_or_after_ms(noon), noon);
+        assert_eq!(noon_at_or_after_ms(noon + 1), t("2026-11-30T12:00:00Z"));
+        assert_eq!(noon_at_or_after_ms(t("2026-11-29T05:00:00Z")), noon);
+        assert_eq!(iso_ms(noon + 1), "2026-11-29T12:00:00.001Z");
+    }
+
+    #[test]
     fn close_window_is_2359_local_utc4_to_utc10() {
         // CDT (UTC-5) and CST (UTC-6) closes, and the window's edges.
         assert!(close_plausible("2026-07-15", "2026-07-16T04:59:00Z"));
@@ -2342,6 +3152,39 @@ mod tests {
         assert!(!close_plausible("2026-07-15", "2026-07-16T10:00:00Z"));
         assert!(!close_plausible("2026-07-15", "bad"));
         assert!(!close_plausible("bad", "2026-07-16T04:59:00Z"));
+    }
+
+    /// tm-weather#106's own edges for `ten_am_et_at_or_after`, in ms.
+    #[test]
+    fn ten_am_et_follows_us_eastern_dst() {
+        let at = |s: &str| unix_ms(s).unwrap();
+        for (t, want) in [
+            ("2026-07-16T07:30:00.000Z", "2026-07-16T14:00:00.000Z"),
+            ("2026-07-16T14:00:00.000Z", "2026-07-16T14:00:00.000Z"),
+            ("2026-07-16T14:00:01.000Z", "2026-07-17T14:00:00.000Z"),
+            ("2026-11-23T08:00:00.000Z", "2026-11-23T15:00:00.000Z"),
+            ("2026-03-07T16:00:00.000Z", "2026-03-08T14:00:00.000Z"),
+            ("2026-10-31T15:00:00.000Z", "2026-11-01T15:00:00.000Z"),
+            ("2026-01-05T23:00:00.000Z", "2026-01-06T15:00:00.000Z"),
+        ] {
+            assert_eq!(ten_am_et_at_or_after_ms(at(t)), at(want), "{t}");
+        }
+    }
+
+    #[test]
+    fn settlement_rule_ids_parse_closed() {
+        let one = |rule: &str| {
+            format!(r#"{{"KNYC": {{"nws_settled": false, "settlement_rule": {rule}}}}}"#)
+        };
+        let s = parse_stations(&one("\"cli-first-final-by-10am-et/1\"")).unwrap();
+        assert_eq!(s["KNYC"].settle_window(), SettleWindow::TenAmEt);
+        let s = parse_stations(&one("\"cli-latest-final-by-1200z/1\"")).unwrap();
+        assert_eq!(s["KNYC"].settle_window(), SettleWindow::Noon12z);
+        let s = parse_stations(r#"{"KNYC": {"nws_settled": false}}"#).unwrap();
+        assert_eq!(s["KNYC"].settle_window(), SettleWindow::Noon12z);
+        for bad in ["\"nws-cli-at-expiration/1\"", "\"\"", "7"] {
+            assert!(parse_stations(&one(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

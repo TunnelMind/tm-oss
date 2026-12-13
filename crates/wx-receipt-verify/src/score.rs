@@ -150,7 +150,7 @@ pub fn day_scores<'a>(
 
 /// Index of the bracket holding `t` °F, both ends inclusive, None open
 /// (wx-run settle's `hit`, check 6's `bracket_hit`).
-fn hit(fr: &ForecastReveal, t: i32) -> Option<u32> {
+pub(crate) fn hit(fr: &ForecastReveal, t: i32) -> Option<u32> {
     fr.brackets
         .iter()
         .position(|b| b.lo.is_none_or(|lo| lo <= t) && b.hi.is_none_or(|hi| t <= hi))

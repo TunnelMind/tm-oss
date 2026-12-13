@@ -1,6 +1,6 @@
 [package]
 name = "wx-receipt-verify"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 # 1.85 is zeroize's declared rust-version (via p384), the highest floor in the
 # normal-dependency tree; dev-deps (rune-record, tempfile) are excluded since
@@ -45,7 +45,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # RFC 8785 JCS for receipt_v1 verification (src/receipt.rs), the same crate
 # and major rune-record canonicalises with.
-serde_json_canonicalizer = "0.4"
+serde_json_canonicalizer = "0.3"
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,0 +1,15 @@
+KAAA n_units=20 n_blocks=20 n_decisions=60
+  mean_brier_ours_micro=84859 mean_brier_mkt_micro=540000 mean_brier_diff_micro=-455141 brier_diff_lo95_micro=-459028 brier_diff_hi95_micro=-451371 seed=0b65c0af2f1db4ee245a6e4ca764490f2f6368c1bcd1fa7439dde08c7e9dc7b8
+  bets=10 wins=10 win_pct=100 abstains=50 refused=2 no_reference=5 pnl_agent_fill_cents=5980 pnl_taker1_cents=580
+  OURS LOWER BRIER AT 95%
+  A past score, not the learning-loop verdict (learn-0001 needs 100 station-days over 40 dates) and not advice to bet.
+KBBB n_units=20 n_blocks=20 n_decisions=60
+  mean_brier_ours_micro=1001303 mean_brier_mkt_micro=540000 mean_brier_diff_micro=461303 brier_diff_lo95_micro=448247 brier_diff_hi95_micro=474311 seed=568fff4c6c57cd8cb4e3941e7bec23ef5be66acfc4215e36d6d31b2bc619b3dc
+  bets=10 wins=0 win_pct=0 abstains=50 refused=1 no_reference=5 pnl_agent_fill_cents=-4020 pnl_taker1_cents=-420
+  NO EDGE: the market's Brier was lower (95% interval of ours - market above 0)
+ALL n_units=40 n_blocks=20 n_decisions=120
+  mean_brier_ours_micro=543081 mean_brier_mkt_micro=540000 mean_brier_diff_micro=3081 brier_diff_lo95_micro=-5324 brier_diff_hi95_micro=11798 seed=c1034ca740fe9cb3818b39f0a0af00febb7faed03be7422763e90b6eb7627f07
+  bets=20 wins=10 win_pct=50 abstains=100 refused=3 no_reference=10 pnl_agent_fill_cents=1960 pnl_taker1_cents=160
+  NO EDGE: no Brier difference shown at 95%
+
+JSON {"all":{"n_blocks":20,"n_decisions":120,"n_units":40,"name":"ALL","result":["NO EDGE: no Brier difference shown at 95%"],"stats":{"abstains":100,"bets":20,"brier_diff_hi95_micro":11798,"brier_diff_lo95_micro":-5324,"mean_brier_diff_micro":3081,"mean_brier_mkt_micro":540000,"mean_brier_ours_micro":543081,"no_reference":10,"pnl_agent_fill_cents":1960,"pnl_taker1_cents":160,"refused":3,"seed":"c1034ca740fe9cb3818b39f0a0af00febb7faed03be7422763e90b6eb7627f07","win_pct":50,"wins":10}},"stations":[{"n_blocks":20,"n_decisions":60,"n_units":20,"name":"KAAA","result":["OURS LOWER BRIER AT 95%","A past score, not the learning-loop verdict (learn-0001 needs 100 station-days over 40 dates) and not advice to bet."],"stats":{"abstains":50,"bets":10,"brier_diff_hi95_micro":-451371,"brier_diff_lo95_micro":-459028,"mean_brier_diff_micro":-455141,"mean_brier_mkt_micro":540000,"mean_brier_ours_micro":84859,"no_reference":5,"pnl_agent_fill_cents":5980,"pnl_taker1_cents":580,"refused":2,"seed":"0b65c0af2f1db4ee245a6e4ca764490f2f6368c1bcd1fa7439dde08c7e9dc7b8","win_pct":100,"wins":10}},{"n_blocks":20,"n_decisions":60,"n_units":20,"name":"KBBB","result":["NO EDGE: the market's Brier was lower (95% interval of ours - market above 0)"],"stats":{"abstains":50,"bets":10,"brier_diff_hi95_micro":474311,"brier_diff_lo95_micro":448247,"mean_brier_diff_micro":461303,"mean_brier_mkt_micro":540000,"mean_brier_ours_micro":1001303,"no_reference":5,"pnl_agent_fill_cents":-4020,"pnl_taker1_cents":-420,"refused":1,"seed":"568fff4c6c57cd8cb4e3941e7bec23ef5be66acfc4215e36d6d31b2bc619b3dc","win_pct":0,"wins":0}}]}

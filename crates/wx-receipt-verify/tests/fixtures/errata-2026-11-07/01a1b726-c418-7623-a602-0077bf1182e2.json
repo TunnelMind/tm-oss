@@ -1,0 +1,38 @@
+{
+  "attestation_strength": "software",
+  "chain": {
+    "previous_receipt_hash": null,
+    "sequence": 0
+  },
+  "payload": {
+    "cause": "Install day. wx-run, the runner that publishes the schedule and commits each slot, was first merged to main at 2026-10-28 23:41Z (d5d715f, PR #29, crew run wx-run-1; deploy units in 24f8605) and installed on BEAST that evening (specs/027-weather-agent/runs/wx-model-art/tasks.md). Its first cycle signed the KDEN 2026-10-28 schedule at 2026-10-28T23:57:01Z (receipt 01a184f2-1af2-7156-a391-61577bf49de3, seq 0, prev null), after all four of the day's decision times had passed. The same cycle refused each past slot as missed_slot (e.g. KDEN-2026-10-28-1400.refused, receipt 01a184f2-1ccd-746f-9155-5dc53359ee4d), so the commits carry that cycle's genTime, not one within 300 s of each slot. No bet was placed that day; the settlement outcome is no_bet with zero P&L.",
+    "covers": [
+      "FAIL 3 schedule: KDEN 2026-10-28: schedule published at 2026-10-28T23:57:01.000Z is not before slot KDEN-2026-10-28-1400 at 2026-10-28T20:00:00.000Z",
+      "FAIL 3 schedule: KDEN 2026-10-28: schedule genTime 1793231819 not before first decision_time (unix ms 1793217600000)",
+      "FAIL 3 schedule: slot KDEN-2026-10-28-1400: commit genTime 1793231820 is more than 300 s after decision_time 2026-10-28T20:00:00.000Z",
+      "FAIL 3 schedule: slot KDEN-2026-10-28-1500: commit genTime 1793231820 is more than 300 s after decision_time 2026-10-28T21:00:00.000Z",
+      "FAIL 3 schedule: slot KDEN-2026-10-28-1600: commit genTime 1793231820 is more than 300 s after decision_time 2026-10-28T22:00:00.000Z",
+      "FAIL 3 schedule: slot KDEN-2026-10-28-1700: commit genTime 1793231820 is more than 300 s after decision_time 2026-10-28T23:00:00.000Z"
+    ],
+    "fact": "The KDEN schedule for 2026-10-28 was published at 2026-10-28T23:57:01Z, after all four of that day's slots (20:00Z to 23:00Z) had passed, so none of its slot commits is within 300 s of its decision time.",
+    "type": "wx.erratum"
+  },
+  "payload_hash": "0x585d639aed3340fcfe574e153eb3414ddb5862386b0e602706f34a2f432efb27",
+  "receipt_id": "01a1b726-c418-7623-a602-0077bf1182e2",
+  "receipt_version": "1.0",
+  "signature": {
+    "algorithm": "Ed25519",
+    "key_id": "rune-e178a040",
+    "public_key": "74QUQ75XdZ0yXHkFGKKXljtvPZtsW7YzBHGEVyNu0V0=",
+    "value": "LiThhp6teCDpMEgyEt3rq+CSHChYihNr55qx8W9fFAATmTO6fdRpKnakWFSCKAvXm2hAQZdYItsbCbgv1PLtDQ=="
+  },
+  "source": {
+    "endpoint": "wx-run",
+    "lens": "tm-weather",
+    "node_id": "wx-run"
+  },
+  "timestamp": "2026-11-07T17:55:33.528Z",
+  "timestamp_proof": {
+    "method": "none"
+  }
+}

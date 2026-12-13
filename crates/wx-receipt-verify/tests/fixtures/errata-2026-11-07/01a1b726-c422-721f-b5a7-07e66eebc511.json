@@ -1,0 +1,33 @@
+{
+  "attestation_strength": "software",
+  "chain": {
+    "previous_receipt_hash": null,
+    "sequence": 0
+  },
+  "payload": {
+    "cause": "The label was right for the series traded on 10-28 and the config changed after. On 10-28 the runner traded the station's first nws_settled KX row, KXDENHIGH (nws_settled = true), so settle wrote settlement_source = nws_cli: hard-coded NwsCli at install (d5d715f, wx-run/src/settle.rs), then taken from that row's nws_settled (b33314f, W406). Receipt 01a18788-0c4c-77aa-8c92-dea4fa72083c (signed 2026-10-29, seq 6) has settlement_source nws_cli and predates market_settlement_source (eb0d3b4, 2026-10-30). On 2026-10-29, 4512d51 (B602) marked KXDENHIGH listed = false because Kalshi no longer lists it, so KDEN now trades KXHIGHDEN, a Weather Company row (nws_settled = false), and verify check 6 reads the config as Twc.",
+    "covers": [
+      "FAIL 6 nws: KDEN 2026-10-28: source mismatch: labelled NwsCli, the station config says Twc"
+    ],
+    "fact": "The KDEN 2026-10-28 settlement is labelled NwsCli, while stations.toml now says KDEN trades a Weather Company (Twc) series.",
+    "type": "wx.erratum"
+  },
+  "payload_hash": "0xf0445f004e0482bf4b8ba33cf437ecbefd9a4ec48f8f86555bb7a3483befdb90",
+  "receipt_id": "01a1b726-c422-721f-b5a7-07e66eebc511",
+  "receipt_version": "1.0",
+  "signature": {
+    "algorithm": "Ed25519",
+    "key_id": "rune-e178a040",
+    "public_key": "74QUQ75XdZ0yXHkFGKKXljtvPZtsW7YzBHGEVyNu0V0=",
+    "value": "QnN0aBt3lGyCqHiWau43Zuh8KdPpCnVwPcz8kh1KLtzq5dQqDHEPt/B3eQVpco/P/QysYBZkhYjCrS+i6cVdCw=="
+  },
+  "source": {
+    "endpoint": "wx-run",
+    "lens": "tm-weather",
+    "node_id": "wx-run"
+  },
+  "timestamp": "2026-11-07T17:55:33.538Z",
+  "timestamp_proof": {
+    "method": "none"
+  }
+}
