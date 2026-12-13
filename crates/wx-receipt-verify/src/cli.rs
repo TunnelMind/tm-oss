@@ -2,7 +2,11 @@
 //! verifier (src/verify.rs). Exit 0 when no `FAIL` line is left, 1 on any
 //! failure (one `FAIL <check> …` line each), 2 when the archive or the
 //! arguments cannot be read. A failure a valid signed erratum in
-//! `<dir>/errata/` covers prints as `KNOWN …` instead and does not count.
+//! `<dir>/errata/` covers prints as `KNOWN …` instead and does not count;
+//! valid means signed by the `--errata-pubkey` key (never the `--pubkey` one),
+//! or one of the four grandfathered errata (`verify::GRANDFATHERED_ERRATA`).
+//! A forecast or bet commit with no TSA token fails check 1 from the timestamp
+//! rule's cut-over on (`verify::TSA_REQUIRED_FROM`); one before it is a NOTE.
 //! `--as-of <RFC 3339 UTC>` is the verifier's "now": a slot with no commit
 //! whose decision_time + 300 s is after it prints `NOTE pending: slot <id>`
 //! instead of failing check 3. Without it nothing changes.
@@ -11,6 +15,11 @@
 //! and log score of every peak block against the settled NWS high; no key
 //! needed, since it is arithmetic over the archive, not a trust check. Exit 0
 //! (skipped reveals included), 2 when the archive cannot be read.
+//!
+//! `<prog> vs-market <dir>`: our Brier against the published market_implied
+//! probabilities, aggregates per station and overall at D3's 20 station-days
+//! (src/market.rs, spec 051).
+//! Exit 0, 2 when the archive cannot be read.
 //!
 //! Shared by both binaries, `wx-receipt-verify` and `wx-receipt` (spec 027
 //! wx-receipt-oss O003): one implementation, the program name passed in so the
@@ -22,7 +31,7 @@ use std::process::ExitCode;
 
 use anyhow::{bail, ensure, Context, Result};
 
-const USAGE: &str = "usage: wx-receipt-verify verify <dir> --pubkey <ed25519 hex> --stations <json> [--tsa-chain <pem>…] [--founder-pubkey <ed25519 hex>] [--accept-unproven-schedule] [--as-of <RFC 3339 UTC>]\n  <dir>/errata/*.json         optional signed errata; a covered FAIL prints as KNOWN\n  --stations <json>           {\"<station>\": {\"nws_settled\": bool, \"lst_offset_hours\"?: int}, …}:\n                              nws_settled: which settlements check 6 recomputes;\n                              lst_offset_hours: the station's standard-time UTC offset\n                              check 9 recomputes the running max with\n  --founder-pubkey <hex>      the pinned founder key a station_map rule_change's founder_sig\n                              must verify under; without it any station_map fails check 3\n  --accept-unproven-schedule  a schedule with no TSA token is a NOTE, not a check 3 failure\n                              (test / offline dev only, never for the public record)\n  --as-of <RFC 3339 UTC>      e.g. 2026-11-04T18:00:00Z, given by you, never read from the archive:\n                              a slot with no commit whose decision_time + 300 s is after it is\n                              NOTE pending, not a check 3 failure\n       wx-receipt-verify score <dir>";
+const USAGE: &str = "usage: wx-receipt-verify verify <dir> --pubkey <ed25519 hex> --stations <json> [--tsa-chain <pem>…] [--founder-pubkey <ed25519 hex>] [--errata-pubkey <ed25519 hex>] [--accept-unproven-schedule] [--as-of <RFC 3339 UTC>]\n  <dir>/errata/*.json         optional signed errata; a covered FAIL prints as KNOWN\n  --stations <json>           {\"<station>\": {\"nws_settled\": bool, \"lst_offset_hours\"?: int}, …}:\n                              nws_settled: which settlements check 6 recomputes;\n                              lst_offset_hours: the station's standard-time UTC offset\n                              check 9 recomputes the running max with\n  --founder-pubkey <hex>      the pinned founder key a station_map rule_change's founder_sig\n                              must verify under; without it any station_map fails check 3\n  --errata-pubkey <hex>       the errata key (not --pubkey) an erratum must be signed by to count\n  --accept-unproven-schedule  a schedule with no TSA token is a NOTE, not a check 3 failure\n                              (test / offline dev only, never for the public record)\n  --as-of <RFC 3339 UTC>      e.g. 2026-11-04T18:00:00Z, given by you, never read from the archive:\n                              a slot with no commit whose decision_time + 300 s is after it is\n                              NOTE pending, not a check 3 failure\n       wx-receipt-verify score <dir>\n       wx-receipt-verify vs-market <dir>";
 
 /// The binary's whole `main`: process args in, process exit code out.
 pub fn main(prog: &str) -> ExitCode {
@@ -82,10 +91,20 @@ fn run_cmd(args: &[String], out: &mut impl Write) -> Result<bool> {
         write!(out, "{}", crate::score::score(&a).render()).map_err(OutErr)?;
         return Ok(true);
     }
+    if cmd == "vs-market" {
+        let [dir] = rest else {
+            bail!("vs-market takes exactly one archive directory");
+        };
+        let a = crate::verify::Archive::load(Path::new(dir))?;
+        let d = crate::market::decisions(&a);
+        write!(out, "{}", crate::market::render(&d)).map_err(OutErr)?;
+        return Ok(true);
+    }
     ensure!(cmd == "verify", "unknown command {cmd:?}");
     let (mut dir, mut pubkey, mut stations, mut chains) = (None, None, None, Vec::new());
     let mut accept_unproven = false;
     let mut founder = None;
+    let mut errata_key = None;
     let mut as_of = None;
     // --tsa-chain takes every following argument up to the next flag.
     let mut in_chains = false;
@@ -102,6 +121,10 @@ fn run_cmd(args: &[String], out: &mut impl Write) -> Result<bool> {
             }
             "--founder-pubkey" => {
                 founder = Some(it.next().context("--founder-pubkey needs a value")?);
+                in_chains = false;
+            }
+            "--errata-pubkey" => {
+                errata_key = Some(it.next().context("--errata-pubkey needs a value")?);
                 in_chains = false;
             }
             "--as-of" => {
@@ -133,6 +156,15 @@ fn run_cmd(args: &[String], out: &mut impl Write) -> Result<bool> {
     if let Some(f) = founder {
         ensure!(is_key(f), "--founder-pubkey must be 32 bytes of hex");
     }
+    // Optional: without it only the grandfathered errata count. The receipt
+    // key may not excuse its own failures, so the two keys must differ.
+    if let Some(k) = errata_key {
+        ensure!(is_key(k), "--errata-pubkey must be 32 bytes of hex");
+        ensure!(
+            !k.eq_ignore_ascii_case(pubkey),
+            "--errata-pubkey must differ from --pubkey"
+        );
+    }
     // Required: without it check 6 would have to trust the agent's own
     // settlement_source label, so verification fails closed.
     let stations = stations.context("--stations is required")?;
@@ -147,6 +179,12 @@ fn run_cmd(args: &[String], out: &mut impl Write) -> Result<bool> {
         accept_unproven,
         founder.map(String::as_str),
         as_of,
+        // FR-006: the errata key is --errata-pubkey (checked against --pubkey
+        // above), else the pinned one; a pinned key equal to the receipt key
+        // counts as none (apply_errata's guard).
+        errata_key
+            .map(String::as_str)
+            .or(crate::verify::PINNED_ERRATA_PUBKEY),
     );
     // Order: notes, then errata-covered KNOWN rows, then real failures.
     for line in report
@@ -158,11 +196,24 @@ fn run_cmd(args: &[String], out: &mut impl Write) -> Result<bool> {
         writeln!(out, "{line}").map_err(OutErr)?;
     }
     if report.failures.is_empty() {
-        match report.known.len() {
-            0 => writeln!(out, "OK: all ten checks pass").map_err(OutErr)?,
-            n => {
-                writeln!(out, "OK: all ten checks pass ({n} known, see errata)").map_err(OutErr)?
-            }
+        // A PENDING line is not yet checked, so the OK line counts it apart:
+        // "all checks pass" covers only what was due by --as-of.
+        let pending = report
+            .notes
+            .iter()
+            .filter(|l| l.starts_with("PENDING "))
+            .count();
+        let mut tail = Vec::new();
+        if !report.known.is_empty() {
+            tail.push(format!("{} known, see errata", report.known.len()));
+        }
+        if pending > 0 {
+            tail.push(format!("{pending} pending, not yet due"));
+        }
+        if tail.is_empty() {
+            writeln!(out, "OK: all checks pass").map_err(OutErr)?;
+        } else {
+            writeln!(out, "OK: all checks pass ({})", tail.join("; ")).map_err(OutErr)?;
         }
     }
     Ok(report.failures.is_empty())

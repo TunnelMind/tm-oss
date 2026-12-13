@@ -91,10 +91,21 @@ export function deriveContentSecret(key: ReceiptKey): Uint8Array {
   return new Uint8Array(hkdfSync('sha256', seed, new Uint8Array(0), CONTENT_SECRET_INFO, 32));
 }
 
-/** Per-span salt = HMAC-SHA256(secret, label 0 trace_id 0 span_id). Revealing
- *  one span's salt reveals neither the secret nor any other span's salt. */
-export function spanSalt(secret: Uint8Array, span: Pick<OtlpSpan, 'traceId' | 'spanId'>): Uint8Array {
-  return new Uint8Array(createHmac('sha256', secret).update(`${CONTENT_SALT_LABEL}\0${span.traceId}\0${span.spanId}`).digest());
+/** Which commitment a salt belongs to: `hashed` (content withheld) or
+ *  `revealed` (TM_OTEL_INCLUDE_CONTENT, salt published with the content). */
+export type ContentMode = 'hashed' | 'revealed';
+
+/** Per-span salt = HMAC-SHA256(secret, label "/" mode 0 trace_id 0 span_id).
+ *  Revealing one span's salt reveals neither the secret nor any other span's
+ *  salt. The mode is in the label so a receiver switched to include-content
+ *  is not a salt oracle: a span replayed with the same (public) trace and span
+ *  ids gets the `revealed` salt, which never opens an earlier `hashed`
+ *  commitment. Revealing a hashed span later is a deliberate operator act:
+ *  spanSalt(secret, span, 'hashed'). */
+export function spanSalt(secret: Uint8Array, span: Pick<OtlpSpan, 'traceId' | 'spanId'>, mode: ContentMode): Uint8Array {
+  if (mode !== 'hashed' && mode !== 'revealed') throw new Error('span: content mode must be hashed or revealed');
+  return new Uint8Array(createHmac('sha256', secret)
+    .update(`${CONTENT_SALT_LABEL}/${mode}\0${span.traceId}\0${span.spanId}`).digest());
 }
 
 /** content_hmac_sha256 = HMAC-SHA256(salt, JCS(content)), 0x-hex. */
@@ -118,7 +129,7 @@ export function spanPayload(c: ClassifiedSpan, includeContent: boolean, contentS
   if (contentSecret.length < 32) throw new Error('span: content secret must be at least 32 bytes');
   const { span, operation } = c;
   const content = spanContent(span);
-  const salt = spanSalt(contentSecret, span);
+  const salt = spanSalt(contentSecret, span, includeContent ? 'revealed' : 'hashed');
   const payload: Obj = {
     format: 'otel-genai-span/1',
     trace_id: span.traceId,

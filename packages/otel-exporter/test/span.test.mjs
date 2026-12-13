@@ -78,7 +78,7 @@ test('privacy: raw IPs, prompts and error messages stay out unless content is op
 
 test('content commitment: keyed per span, covers every attribute; includeContent reveals content + salt', () => {
   const payload = spanPayload(classifySpan(tool1), true);
-  const salt = spanSalt(SECRET, tool1);
+  const salt = spanSalt(SECRET, tool1, 'revealed');
   assert.equal(payload.content_salt, '0x' + Buffer.from(salt).toString('hex'));
   assert.equal(payload.content_hmac_sha256, contentCommitment(spanContent(tool1), salt));
   // Anyone holding the revealed content + salt recomputes the commitment.
@@ -94,7 +94,23 @@ test('content commitment: a reader without the secret cannot confirm a guess by 
   const unsalted = '0x' + createHash('sha256').update(canonicalizeBytes(spanContent(tool1))).digest('hex');
   assert.notEqual(payload.content_hmac_sha256, unsalted);
   // Another span's salt differs, and another secret gives another commitment.
-  assert.notDeepEqual(spanSalt(SECRET, tool1), spanSalt(SECRET, tool2));
+  assert.notDeepEqual(spanSalt(SECRET, tool1, 'hashed'), spanSalt(SECRET, tool2, 'hashed'));
   assert.notEqual(rawPayload(classifySpan(tool1), false, new Uint8Array(32).fill(8)).content_hmac_sha256, payload.content_hmac_sha256);
   assert.throws(() => rawPayload(classifySpan(tool1), false, new Uint8Array(16)), /at least 32 bytes/);
+});
+
+test('content salt: the mode is in the label, so include-content mode is not a salt oracle (Fable r2 L2)', () => {
+  // A hashed-only receipt for tool1, then the receiver is switched to include-content and a span with
+  // the same (public) trace and span ids but other content is posted: its published salt must not
+  // open the earlier hashed commitment.
+  const hashed = spanPayload(classifySpan(tool1), false);
+  assert.equal(hashed.content_hmac_sha256, contentCommitment(spanContent(tool1), spanSalt(SECRET, tool1, 'hashed')));
+  const replay = { ...tool1, attributes: { ...tool1.attributes, 'gen_ai.tool.call.result': 'other' } };
+  const revealed = spanPayload(classifySpan(replay), true);
+  const published = Buffer.from(revealed.content_salt.slice(2), 'hex');
+  assert.notDeepEqual(new Uint8Array(published), spanSalt(SECRET, tool1, 'hashed'));
+  assert.notEqual(contentCommitment(spanContent(tool1), new Uint8Array(published)), hashed.content_hmac_sha256);
+  // The deliberate reveal still works: the operator computes the hashed salt.
+  assert.equal(contentCommitment(spanContent(tool1), spanSalt(SECRET, tool1, 'hashed')), hashed.content_hmac_sha256);
+  assert.throws(() => spanSalt(SECRET, tool1, undefined), /hashed or revealed/);
 });

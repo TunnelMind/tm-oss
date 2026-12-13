@@ -1,0 +1,12 @@
+KATL n_units=1 n_blocks=1 n_decisions=4
+  not published: under 20 station-days
+KDEN n_units=4 n_blocks=4 n_decisions=16
+  not published: under 20 station-days
+KMDW n_units=2 n_blocks=2 n_decisions=6
+  not published: under 20 station-days
+KMIA n_units=1 n_blocks=1 n_decisions=3
+  not published: under 20 station-days
+ALL
+  not published: under 20 station-days
+
+JSON {"all":{"name":"ALL","result":["not published: under 20 station-days"]},"stations":[{"n_blocks":1,"n_decisions":4,"n_units":1,"name":"KATL","result":["not published: under 20 station-days"],"stats":null},{"n_blocks":4,"n_decisions":16,"n_units":4,"name":"KDEN","result":["not published: under 20 station-days"],"stats":null},{"n_blocks":2,"n_decisions":6,"n_units":2,"name":"KMDW","result":["not published: under 20 station-days"],"stats":null},{"n_blocks":1,"n_decisions":3,"n_units":1,"name":"KMIA","result":["not published: under 20 station-days"],"stats":null}]}

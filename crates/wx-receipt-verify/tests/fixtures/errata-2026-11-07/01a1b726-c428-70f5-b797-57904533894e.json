@@ -1,0 +1,38 @@
+{
+  "attestation_strength": "software",
+  "chain": {
+    "previous_receipt_hash": null,
+    "sequence": 0
+  },
+  "payload": {
+    "cause": "Install day. wx-run, the runner that publishes the schedule and commits each slot, was first merged to main at 2026-10-28 23:41Z (d5d715f, PR #29, crew run wx-run-1; deploy units in 24f8605) and installed on BEAST that evening (specs/027-weather-agent/runs/wx-model-art/tasks.md). Its first cycle signed the KHOU 2026-10-28 schedule at 2026-10-28T23:57:00Z (receipt 01a184f2-159a-72e9-be1e-aa87d8eabc26, seq 0, prev null), after all four of the day's decision times had passed. The same cycle refused each past slot as missed_slot (e.g. KHOU-2026-10-28-1400.refused, receipt 01a184f2-168e-77a5-9412-6a7588fa2bc3), so the commits carry that cycle's genTime, not one within 300 s of each slot. No bet was placed that day; the settlement outcome is no_bet with zero P&L.",
+    "covers": [
+      "FAIL 3 schedule: KHOU 2026-10-28: schedule published at 2026-10-28T23:57:00.000Z is not before slot KHOU-2026-10-28-1400 at 2026-10-28T19:00:00.000Z",
+      "FAIL 3 schedule: KHOU 2026-10-28: schedule genTime 1793231818 not before first decision_time (unix ms 1793214000000)",
+      "FAIL 3 schedule: slot KHOU-2026-10-28-1400: commit genTime 1793231818 is more than 300 s after decision_time 2026-10-28T19:00:00.000Z",
+      "FAIL 3 schedule: slot KHOU-2026-10-28-1500: commit genTime 1793231818 is more than 300 s after decision_time 2026-10-28T20:00:00.000Z",
+      "FAIL 3 schedule: slot KHOU-2026-10-28-1600: commit genTime 1793231818 is more than 300 s after decision_time 2026-10-28T21:00:00.000Z",
+      "FAIL 3 schedule: slot KHOU-2026-10-28-1700: commit genTime 1793231819 is more than 300 s after decision_time 2026-10-28T22:00:00.000Z"
+    ],
+    "fact": "The KHOU schedule for 2026-10-28 was published at 2026-10-28T23:57:00Z, after all four of that day's slots (19:00Z to 22:00Z) had passed, so none of its slot commits is within 300 s of its decision time.",
+    "type": "wx.erratum"
+  },
+  "payload_hash": "0xc08fe57743d65237ca4f0ccafec8ed71845b268737494afcc328c2b39e0b7a21",
+  "receipt_id": "01a1b726-c428-70f5-b797-57904533894e",
+  "receipt_version": "1.0",
+  "signature": {
+    "algorithm": "Ed25519",
+    "key_id": "rune-e178a040",
+    "public_key": "74QUQ75XdZ0yXHkFGKKXljtvPZtsW7YzBHGEVyNu0V0=",
+    "value": "1eGQsEZ0WLmvu/nPxX53xRQNCTk7hw7k8BM6M359Keq5Iy+quP7D4xQC4jShXadP5xf9zXltwADrCRLlvKYnBw=="
+  },
+  "source": {
+    "endpoint": "wx-run",
+    "lens": "tm-weather",
+    "node_id": "wx-run"
+  },
+  "timestamp": "2026-11-07T17:55:33.544Z",
+  "timestamp_proof": {
+    "method": "none"
+  }
+}

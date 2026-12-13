@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { configFromEnv, deriveContentSecret, exportSpans, loadReceiptKey, parseListen, parseOtlpJson } from '../dist/index.js';
+import { configFromEnv, decodeContentSecret, deriveContentSecret, exportSpans, loadReceiptKey, parseListen, parseOtlpJson } from '../dist/index.js';
 import { ISSUER, RECEIPT_KEY, loadFixture } from './helpers.mjs';
 
 const key = loadReceiptKey('otel-test-receipt', RECEIPT_KEY.priv.export({ format: 'der', type: 'pkcs8' }));
@@ -36,8 +36,10 @@ test('exportSpans: includeContent publishes the raw content and changes the comm
   const plain = await exportSpans(spans, { key, issuer: ISSUER });
   const withContent = await exportSpans(spans, { key, issuer: ISSUER, includeContent: true });
   assert.equal(JSON.stringify(withContent.receipts[0].receipt.payload).includes('Forecast KMDW'), true);
-  // The commitment is the same whether or not the content is revealed.
-  assert.equal(withContent.receipts[0].receipt.payload.content_hmac_sha256, plain.receipts[0].receipt.payload.content_hmac_sha256);
+  // The salt carries the mode (Fable r2 L2), so a revealed span's commitment differs from the hashed-only
+  // one for the same ids: a salt published in include-content mode never opens a hashed-only commitment.
+  assert.notEqual(withContent.receipts[0].receipt.payload.content_hmac_sha256, plain.receipts[0].receipt.payload.content_hmac_sha256);
+  assert.equal(plain.receipts[0].receipt.payload.content_salt, undefined);
 });
 
 test('exportSpans: the receipt time is the span end, else its start; never the wall clock', async () => {
@@ -91,4 +93,16 @@ test('configFromEnv: sign-only by default, log only with both URL and token, con
   writeFileSync(file, keyB64);
   assert.equal(configFromEnv({ TM_OTEL_ISSUER: ISSUER, TM_OTEL_KEY_ID: 'k', TM_OTEL_SIGNING_KEY_FILE: file }).config.key.keyId, 'k');
   assert.throws(() => configFromEnv({}), /TM_OTEL_ISSUER/);
+});
+test('TM_OTEL_CONTENT_SECRET_FILE: strict canonical base64 of at least 32 bytes (Fable r2 L3)', () => {
+  const good = Buffer.alloc(32, 7).toString('base64');
+  assert.deepEqual(decodeContentSecret(good), new Uint8Array(32).fill(7));
+  for (const bad of [
+    'correct horse battery staple, correct horse!', // a 44-character passphrase Buffer.from would accept
+    good.replace('=', ''), // unpadded
+    good.slice(0, 40) + '-_' + good.slice(42), // base64url alphabet
+    ' ' + good, // stray space
+    Buffer.alloc(31, 7).toString('base64'), // too short
+    good + '\n' + good, // two lines
+  ]) assert.throws(() => decodeContentSecret(bad), /canonical base64/, JSON.stringify(bad));
 });
