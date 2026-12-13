@@ -53,7 +53,7 @@ oracle for spans it invents.
 | `TM_OTEL_SIGNING_KEY` / `TM_OTEL_SIGNING_KEY_FILE` | required | Base64 PKCS#8 Ed25519 private key, or a file holding it |
 | `TM_OTEL_LOG_URL` | none | Log base; `/v2/log/entries` is appended. Required with the token; unset (with the token unset) means sign-only |
 | `TM_OTEL_LOG_TOKEN` | unset | Log bearer token. Required with the URL; setting one without the other exits 1 |
-| `TM_OTEL_CONTENT_SECRET_FILE` | derived from the signing key | Base64 secret (at least 32 bytes) for the per-span content salt |
+| `TM_OTEL_CONTENT_SECRET_FILE` | derived from the signing key | Canonical base64 secret (at least 32 bytes) for the per-span content salt. Recommended if you rotate signing keys or may reveal spans later (see "Why keyed") |
 | `TM_OTEL_ALLOWED_HOSTS` | none | Comma-separated extra `Host` names (no port) the receiver answers to |
 | `TM_OTEL_LISTEN` | `127.0.0.1:4318` | `[host:]port` for the OTLP receiver |
 | `TM_OTEL_LENS` | `otel` | Receipt `source.lens` |
@@ -97,15 +97,31 @@ those.
 **Why keyed.** A plain SHA-256 of short or guessable content (a tool call with
 a known argument set) could be confirmed by anyone hashing candidates, forever,
 in an append-only log. The salt is
-`HMAC-SHA256(secret, "tm-otel-exporter/content-salt/v1" 0 trace_id 0 span_id)`,
+`HMAC-SHA256(secret, "tm-otel-exporter/content-salt/v1/<mode>" 0 trace_id 0 span_id)`,
+where `<mode>` is `hashed` (content withheld) or `revealed`
+(`TM_OTEL_INCLUDE_CONTENT=1`),
 and only the operator holds `secret` (by default
 `HKDF-SHA256(signing seed, info "tm-otel-exporter/content-secret/v1")`, or the
 file in `TM_OTEL_CONTENT_SECRET_FILE`). The salt is deterministic per span, so
 a retried span re-sends identical bytes. To reveal one span later, publish its
 `content` and `content_salt`; anyone recomputes
 `HMAC-SHA256(salt, JCS(content))`. Revealing one salt reveals neither the
-secret nor any other span's salt. Changing the secret (or the signing key, for
-the derived default) changes commitments for new spans only.
+secret nor any other span's salt. The mode is part of the salt so that
+switching a receiver to `TM_OTEL_INCLUDE_CONTENT=1` does not make it a salt
+oracle: a span replayed with an earlier span's (public) trace and span ids
+gets that span's `revealed` salt, which does not open its `hashed`
+commitment. To reveal a hashed span on purpose, compute
+`spanSalt(secret, span, 'hashed')` yourself. Changing the secret (or the
+signing key, for the derived default) changes commitments for new spans only.
+
+**Key rotation and old commitments.** With the derived default, the secret
+is tied to the signing key: after you rotate the signing key, opening (or
+re-deriving the salt of) a span signed before the rotation needs the
+**retired signing seed**, which a rotation should normally leave behind. If
+you rotate signing keys, or may want to reveal spans later, set
+`TM_OTEL_CONTENT_SECRET_FILE` to a secret of its own (for example
+`openssl rand -base64 32`) and keep it as long as you may need to open old
+spans. The startup line says which source is in use.
 
 **Time.** The receipt `timestamp` is the span's own claimed end time (its start
 time when the end is unset; a span with neither is ignored). It is the agent's

@@ -29,6 +29,17 @@ export function parseListen(v: string | undefined): { host: string; port: number
   return { host: (m[1] as string).replace(/^\[|\]$/g, ''), port };
 }
 
+/** Strict base64 for TM_OTEL_CONTENT_SECRET_FILE: Buffer.from(…, 'base64')
+ *  skips characters outside the alphabet, so a 44-character passphrase would
+ *  pass a length check. Only canonical, padded base64 of at least 32 bytes. */
+export function decodeContentSecret(text: string): Uint8Array {
+  const bytes = /^[A-Za-z0-9+/]{43,}={0,2}$/.test(text) ? Buffer.from(text, 'base64') : undefined;
+  if (bytes === undefined || bytes.toString('base64') !== text || bytes.length < 32) {
+    throw new Error('TM_OTEL_CONTENT_SECRET_FILE must hold canonical base64 of at least 32 bytes');
+  }
+  return new Uint8Array(bytes);
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CliConfig {
   const issuer = env.TM_OTEL_ISSUER ?? '';
   const keyId = env.TM_OTEL_KEY_ID ?? '';
@@ -51,8 +62,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): CliConfig {
   }
   let contentSecret: Uint8Array | undefined;
   if (env.TM_OTEL_CONTENT_SECRET_FILE !== undefined && env.TM_OTEL_CONTENT_SECRET_FILE !== '') {
-    contentSecret = new Uint8Array(Buffer.from(readFileSync(env.TM_OTEL_CONTENT_SECRET_FILE, 'utf8').trim(), 'base64'));
-    if (contentSecret.length < 32) throw new Error('TM_OTEL_CONTENT_SECRET_FILE must hold at least 32 bytes, base64');
+    contentSecret = decodeContentSecret(readFileSync(env.TM_OTEL_CONTENT_SECRET_FILE, 'utf8').trim());
   }
   const allowedHosts = (env.TM_OTEL_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter((h) => h !== '');
   for (const h of allowedHosts) {
@@ -99,6 +109,9 @@ export function main(): void {
     console.log(`[otel-exporter] listening on ${endpoint}/v1/traces`);
     console.log(`[otel-exporter] agent env: OTEL_EXPORTER_OTLP_ENDPOINT=${endpoint}`);
     console.log(`[otel-exporter] issuer=${cfg.config.issuer} key=${cfg.config.key.keyId} lens=${cfg.config.lens ?? 'otel'}`);
+    console.log(`[otel-exporter] content secret: ${cfg.config.contentSecret !== undefined
+      ? 'TM_OTEL_CONTENT_SECRET_FILE'
+      : 'derived from the signing key (keep the retired key to open old spans; see README)'}`);
     console.log(cfg.config.log
       ? `[otel-exporter] log=${cfg.config.log.url} (content ${cfg.config.includeContent ? 'INCLUDED' : 'hashed only'})`
       : '[otel-exporter] log not configured: signing only (set TM_OTEL_LOG_URL and TM_OTEL_LOG_TOKEN to post)');
