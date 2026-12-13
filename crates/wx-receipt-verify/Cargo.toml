@@ -40,7 +40,7 @@ hex = "0.4"
 ring = "0.17"
 # ECDSA P-384 with SHA-512 (freetsa's token signature, tsa.rs): ring has no such
 # pairing. Verify-only use.
-p384 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # RFC 8785 JCS for receipt_v1 verification (src/receipt.rs), the same crate
