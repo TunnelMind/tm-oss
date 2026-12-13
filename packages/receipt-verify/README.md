@@ -488,7 +488,7 @@ the run shows only that the statement is in the log. With it, the output
 adds `statement_header` (exactly D4's labels, `alg` -19, `kid` equal to
 the receipt's `key_id`) and `statement_signature` (strict Ed25519: S below
 L, canonical large-order R and A).
-This is the script in the public `TunnelMind/receipt-verify` repository.
+This is the script in `packages/receipt-verify` of the public `TunnelMind/tm-oss` repository.
 
 `proof.json` / `sth.json` are exactly the `data` objects returned by
 `GET data.tunnelmind.ai/v1/receipts/log/{sth,proof,consistency}`.
@@ -576,7 +576,7 @@ Apache-2.0. The receipt-format spec text itself is CC-BY-4.0 (separately hosted)
 
 ## Related
 
-- [`rune-record`](https://github.com/TunnelMind/rune-record) — the Rust signer/verifier for the same Receipt v1 format (RFC 8785 JCS + Ed25519); it vendors this package's `test/vectors/jcs.json` so both agree byte for byte
+- [`rune-record`](https://github.com/TunnelMind/tm-oss/tree/main/crates/rune-record) — the Rust signer/verifier for the same Receipt v1 format (RFC 8785 JCS + Ed25519); it vendors this package's `test/vectors/jcs.json` so both agree byte for byte
 - [`@tunnelmindai/atap`](https://www.npmjs.com/package/@tunnelmindai/atap) — ATAP receipt verifier (different format, complementary use case)
-- [`@tunnelmindai/eat`](https://github.com/TunnelMind/atap/tree/main/packages/eat-js) — EAT Profile v0.1 verifier (RFC 9711 alternative serialization of the same claim set)
+- [`@tunnelmindai/eat`](https://github.com/TunnelMind/tm-oss/tree/main/packages/atap/packages/eat-js) — EAT Profile v0.1 verifier (RFC 9711 alternative serialization of the same claim set)
 - [`agent-onboarding.md`](https://tunnelmind.ai/agent-onboarding.md) — the 5-call golden path that uses these receipts end-to-end

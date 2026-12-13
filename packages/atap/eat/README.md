@@ -14,7 +14,7 @@ The profile is a **serialization over ATAP, not a replacement**: ATAP v0.1.2 rem
 
 Canonical spec: [`EAT-PROFILE-v0.1.md`](./EAT-PROFILE-v0.1.md) in this repo (the site page `tunnelmind.ai/eat/profile/v0.1` was retired on 2026-08-02 and redirects to `/standards`; the URL stays the profile's identifier inside tokens).
 Raw markdown:  [EAT-PROFILE-v0.1.md](./EAT-PROFILE-v0.1.md)
-Reference verifier: planned at `packages/eat-js` inside [`TunnelMind/atap`](https://github.com/TunnelMind/atap) (npm `@tunnelmindai/eat`).
+Reference verifier: [`packages/atap/packages/eat-js`](https://github.com/TunnelMind/tm-oss/tree/main/packages/atap/packages/eat-js) in `TunnelMind/tm-oss` (npm `@tunnelmindai/eat`, not published yet).
 
 ## What's in scope
 
