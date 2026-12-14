@@ -34,7 +34,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 # PEM bodies of the pinned TSA chains (tsa.rs).
-base64 = "0.22"
+base64 = "0.23"
 hex = "0.4"
 # SHA-256 for commitments and the TSA chain's RSA/ECDSA P-256 checks.
 ring = "0.17"
