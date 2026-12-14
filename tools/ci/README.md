@@ -24,3 +24,7 @@ Run the root checks locally:
 Separate from `ci.yml`, `.github/workflows/osv-scan.yml` scans every lockfile against the
 OSV database on each push to `main`, weekly and on demand. Reviewed exceptions live in
 `osv-scanner.toml`.
+
+`tools/ci/trust-files.sh` (the `trust-files` job, pull requests only) flags a PR that edits a
+mirror record (`TM_WEATHER_SYNC`, `RUNE_SYNC`), a sync script or patch, or `osv-scanner.toml`:
+warnings and a job summary asking for a tree-mode review. It does not fail the build.
