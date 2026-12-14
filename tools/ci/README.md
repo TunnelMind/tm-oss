@@ -22,5 +22,5 @@ Run the root checks locally:
                        has a test recipe
 
 Separate from `ci.yml`, `.github/workflows/osv-scan.yml` scans every lockfile against the
-OSV database on each push to `main`, weekly and on demand. Reviewed exceptions live in
+OSV database on each push to `main`, on pull requests to `main`, weekly and on demand. Reviewed exceptions live in
 `osv-scanner.toml`.

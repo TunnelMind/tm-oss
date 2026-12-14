@@ -23,7 +23,7 @@ code. Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 Two folders are generated mirrors and must not be edited here:
 `crates/rune-record/src/` (and its vectors) comes from TunnelMind's Rune repository, and
 `crates/wx-receipt-verify/` comes from TunnelMind's weather repository. A hand edit is
-overwritten by the next sync (and in `crates/rune-record`, CI's sync check fails on it).
+overwritten by the next sync, and CI's sync check fails on it in both folders.
 Open an issue instead and we will make the change at the source.
 
 ## Commit messages
