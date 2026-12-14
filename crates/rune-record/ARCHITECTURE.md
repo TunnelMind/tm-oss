@@ -18,7 +18,7 @@ records the Rune commit, the patch hash and each mirrored file's sha256;
 
 | module | role |
 |---|---|
-| `receipt_v1` | builds and verifies Receipt v1.0 envelopes. `verify` checks integrity only (well formed, signed by the key it names); `verify_pinned` also checks the signer against a `TrustBundle` (pinned key, expiry, revocations) and ignores the key the receipt embeds |
+| `receipt_v1` | builds and verifies Receipt v1.0 envelopes. `verify` checks integrity only (well formed, signed by the key it names); `verify_pinned` also checks the signer against a `TrustBundle` (pinned key, expiry, revocations) and checks the signature against the bundle's key, never the embedded one; a receipt whose embedded key is absent (`missing_public_key`) or differs from the bundle's (`key_mismatch`) is refused |
 | `receipt_v1::trust` | the `TrustBundle` |
 | `receipt_v1::conformance`, `receipt_v1::vectors` | replay the published test vectors in `vectors/receipt-v1/`; optional interop with the JavaScript verifier |
 | `receipt` | ADR-001 receipts and `jcs_bytes`, the JCS canonicaliser (via `serde_json_canonicalizer`) |

@@ -4,8 +4,8 @@
 A library and a command-line tool that check TunnelMind's signed weather record offline:
 signatures, RFC 3161 timestamps, hash chains, schedules, commit/reveal pairs, settlements
 and scores. It makes no network calls and never reads the clock; every time it compares is
-one the archive itself states. README.md lists every check and how to run it against the
-published log.
+one the archive itself states, or the `--as-of` time the caller supplies. README.md lists
+every check and how to run it against the published log.
 
 ## This folder is a generated mirror
 

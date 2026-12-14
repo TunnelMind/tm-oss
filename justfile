@@ -109,8 +109,8 @@ test-rune-record:
     tools/ci/cargo.sh crates/rune-record 'cargo test --locked && cargo test --locked --no-default-features'
     crates/rune-record/scripts/sync-from-rune.sh --check
 
-# Everything but scripts/sync-from-tm-weather.sh and TM_WEATHER_SYNC is a generated copy of
-# tm-weather's crate: --check proves it matches TM_WEATHER_SYNC (hash mode without a tm-weather
+# Everything but scripts/sync-from-tm-weather.sh, TM_WEATHER_SYNC and ARCHITECTURE.md is a
+# generated copy of tm-weather's crate: --check proves it matches TM_WEATHER_SYNC (hash mode without a tm-weather
 # checkout), so a direct edit here (a dependabot bump of Cargo.*) fails instead of being reverted
 # by the next sync.
 [private]
