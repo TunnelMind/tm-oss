@@ -293,6 +293,10 @@ not profit.
 
 ## Building
 
+Needs Rust 1.88 or later (`rust-version` in `Cargo.toml`). That is sha2
+0.11's floor, which p384 0.14's ecdsa brings in; it was 1.85 before
+tm-weather#157.
+
 ```sh
 cargo build --locked
 cargo test --locked
