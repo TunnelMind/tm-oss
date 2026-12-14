@@ -7,6 +7,10 @@ name: osv-scan
 on:
   push:
     branches: [main]
+  # Also on pull requests, so a lockfile with a known advisory is caught before it lands
+  # (ff183da's wx-receipt-verify sync turned main red on push; no PR check had run it).
+  pull_request:
+    branches: [main]
   schedule:
     - cron: '43 6 * * 1'   # weekly, Monday 06:43 UTC
   workflow_dispatch:
