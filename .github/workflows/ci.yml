@@ -59,6 +59,19 @@ jobs:
       # this job has no Node, so the widened run failed on npm (first CI run, 2026-12-12).
       - run: just lint-root && just test-root
 
+  # A PR that edits a mirror record, a sync script or osv-scanner.toml is flagged for a
+  # tree-mode review (warnings + job summary; it does not fail). See tools/ci/trust-files.sh.
+  trust-files:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - env:
+          BASE_REF: ${{ github.base_ref }}
+        run: tools/ci/trust-files.sh "origin/$BASE_REF"
+
   # Every Node line package.json "engines" (>=20) promises (kept from the old test.yml).
   receipt-verify:
     needs: changes

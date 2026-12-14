@@ -7,3 +7,10 @@
 /crates/wx-receipt-verify/     @xo2kx
 /.github/                      @xo2kx
 /tools/ci/                     @xo2kx
+# Trust files (mirror records, their sync scripts, the OSV config): a tree-mode review, not a
+# diff review. CI flags a PR that edits one (tools/ci/trust-files.sh).
+/crates/wx-receipt-verify/TM_WEATHER_SYNC                  @xo2kx
+/crates/wx-receipt-verify/scripts/sync-from-tm-weather.sh  @xo2kx
+/crates/rune-record/RUNE_SYNC                              @xo2kx
+/crates/rune-record/scripts/                               @xo2kx
+/osv-scanner.toml                                          @xo2kx
