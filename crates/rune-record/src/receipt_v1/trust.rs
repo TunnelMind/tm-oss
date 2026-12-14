@@ -587,7 +587,11 @@ mod tests {
 
     fn verdict(text: &str) -> &'static str {
         let r = parse_strict(text).expect_err(text);
-        assert!(VERDICTS.contains(&r.verdict), "{} not in VERDICTS", r.verdict);
+        assert!(
+            VERDICTS.contains(&r.verdict),
+            "{} not in VERDICTS",
+            r.verdict
+        );
         assert_eq!(r.to_string(), format!("{}: {}", r.verdict, r.detail));
         r.verdict
     }

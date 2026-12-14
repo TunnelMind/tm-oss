@@ -277,21 +277,44 @@ mod tests {
     /// are JS-safe integers only, as every signed TunnelMind record is.
     fn random_value(rng: &mut Rng, depth: u32) -> Value {
         const PIECES: &[&str] = &[
-            "a", "Z", "0", " ", "\"", "\\", "/", "\n", "\t", "\u{0}", "\u{1f}", "\u{7f}", "é",
-            "\u{301}", "\u{2028}", "\u{e000}", "\u{ffff}", "😀", "\u{10ffff}", "中",
+            "a",
+            "Z",
+            "0",
+            " ",
+            "\"",
+            "\\",
+            "/",
+            "\n",
+            "\t",
+            "\u{0}",
+            "\u{1f}",
+            "\u{7f}",
+            "é",
+            "\u{301}",
+            "\u{2028}",
+            "\u{e000}",
+            "\u{ffff}",
+            "😀",
+            "\u{10ffff}",
+            "中",
         ];
-        let s = |rng: &mut Rng| -> String {
-            (0..rng.next() % 6).map(|_| rng.pick(PIECES)).collect()
-        };
+        let s =
+            |rng: &mut Rng| -> String { (0..rng.next() % 6).map(|_| rng.pick(PIECES)).collect() };
         match (depth, rng.next() % 7) {
             (_, 0) => Value::Null,
             (_, 1) => Value::Bool(rng.next() & 1 == 0),
             (_, 2) => {
                 let magnitude = (rng.next() % (1 << 53)) as i64;
-                json!(if rng.next() & 1 == 0 { magnitude } else { -magnitude })
+                json!(if rng.next() & 1 == 0 {
+                    magnitude
+                } else {
+                    -magnitude
+                })
             }
             (0, _) | (_, 3) => Value::String(s(rng)),
-            (_, 4) => (0..rng.next() % 4).map(|_| random_value(rng, depth - 1)).collect(),
+            (_, 4) => (0..rng.next() % 4)
+                .map(|_| random_value(rng, depth - 1))
+                .collect(),
             _ => Value::Object(
                 (0..rng.next() % 5)
                     .map(|_| (s(rng), random_value(rng, depth - 1)))
@@ -392,8 +415,14 @@ mod tests {
 
     #[test]
     fn prefix_tier_table() {
-        assert_eq!(tiers_for_prefix("software:ed25519:abcd"), ["self-asserted", "software"]);
-        assert_eq!(tiers_for_prefix("platform:x"), ["platform", "platform-enclave"]);
+        assert_eq!(
+            tiers_for_prefix("software:ed25519:abcd"),
+            ["self-asserted", "software"]
+        );
+        assert_eq!(
+            tiers_for_prefix("platform:x"),
+            ["platform", "platform-enclave"]
+        );
         assert_eq!(tiers_for_prefix("tpm-ek:x"), ["tee-tpm", "silicon-root"]);
         assert_eq!(tiers_for_prefix("tpm"), ["tee-tpm", "silicon-root"]);
         for unknown in ["", ":", "SOFTWARE:ed25519:x", "hardware:x"] {

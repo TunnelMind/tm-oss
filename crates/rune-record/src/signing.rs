@@ -59,8 +59,9 @@ impl RuneSigner {
     /// the embedded public key matches the private half, so a spliced or
     /// truncated file cannot load as a different identity.
     fn from_pkcs8(key_path: &Path, pkcs8_bytes: &[u8]) -> Result<Self> {
-        let keypair = Ed25519KeyPair::from_pkcs8(pkcs8_bytes)
-            .map_err(|e| anyhow::anyhow!("{}: not an Ed25519 PKCS8 key: {e}", key_path.display()))?;
+        let keypair = Ed25519KeyPair::from_pkcs8(pkcs8_bytes).map_err(|e| {
+            anyhow::anyhow!("{}: not an Ed25519 PKCS8 key: {e}", key_path.display())
+        })?;
         let pubkey_hex = hex::encode(keypair.public_key().as_ref());
 
         // The pubkey is the node's public identity; the companion file lets an
@@ -142,7 +143,11 @@ fn write_pub_if_changed(pub_path: &Path, pubkey_hex: &str) -> std::io::Result<()
     // loading keys that share a `.pub`; create_new refuses a leftover anyway.
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut tmp = pub_path.as_os_str().to_owned();
-    tmp.push(format!(".tmp.{}.{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    tmp.push(format!(
+        ".tmp.{}.{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let tmp = std::path::PathBuf::from(tmp);
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -204,7 +209,10 @@ mod tests {
         let Err(err) = RuneSigner::load(&path) else {
             panic!("4 hex chars loaded as a key");
         };
-        assert!(err.to_string().contains("not an Ed25519 PKCS8 key"), "{err}");
+        assert!(
+            err.to_string().contains("not an Ed25519 PKCS8 key"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -239,7 +247,11 @@ mod tests {
         let before = std::fs::metadata(&pub_path).unwrap();
         RuneSigner::load(&key).unwrap();
         let after = std::fs::metadata(&pub_path).unwrap();
-        assert_eq!(after.modified().unwrap(), old, ".pub rewritten though unchanged");
+        assert_eq!(
+            after.modified().unwrap(),
+            old,
+            ".pub rewritten though unchanged"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -256,7 +268,11 @@ mod tests {
         for seed in ["00".repeat(32), format!("{want}\n")] {
             std::fs::write(&pub_path, &seed).unwrap();
             RuneSigner::load(&key).unwrap();
-            assert_eq!(std::fs::read_to_string(&pub_path).unwrap(), want, "seed {seed:?}");
+            assert_eq!(
+                std::fs::read_to_string(&pub_path).unwrap(),
+                want,
+                "seed {seed:?}"
+            );
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
