@@ -36,21 +36,7 @@ jobs:
           echo "${OSV_SCANNER_SHA256}  ${RUNNER_TEMP}/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv-scanner"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Keep the crypto-bigint override to its reviewed lockfile
-        # PackageOverrides matches a package, not a path. A second lockfile
-        # with crypto-bigint is a new supply-chain decision, not a silent
-        # extension of this one.
-        run: |
-          bad=0
-          while IFS= read -r -d '' lock; do
-            if [ "$lock" != "./crates/wx-receipt-verify/Cargo.lock" ] \
-              && grep -q '^name = "crypto-bigint"' "$lock"; then
-              echo "::error file=${lock#./}::crypto-bigint here needs its own review; the override covers crates/wx-receipt-verify/Cargo.lock only"
-              bad=1
-            fi
-          done < <(find . -name Cargo.lock -not -path './target/*' -print0)
-          exit "$bad"
       - name: Scan lockfiles
-        # osv-scanner.toml carries the package-scoped override for an
-        # advisory with no compatible fix (see the file for the reasoning).
+        # osv-scanner.toml holds reviewed exceptions (none today; see the
+        # file for what a new one needs).
         run: osv-scanner scan --config osv-scanner.toml --recursive .
