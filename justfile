@@ -109,9 +109,14 @@ test-rune-record:
     tools/ci/cargo.sh crates/rune-record 'cargo test --locked && cargo test --locked --no-default-features'
     crates/rune-record/scripts/sync-from-rune.sh --check
 
+# Everything but scripts/sync-from-tm-weather.sh and TM_WEATHER_SYNC is a generated copy of
+# tm-weather's crate: --check proves it matches TM_WEATHER_SYNC (hash mode without a tm-weather
+# checkout), so a direct edit here (a dependabot bump of Cargo.*) fails instead of being reverted
+# by the next sync.
 [private]
 test-wx-receipt-verify:
     tools/ci/cargo.sh crates/wx-receipt-verify 'cargo test --locked'
+    crates/wx-receipt-verify/scripts/sync-from-tm-weather.sh --check
 
 # rustfmt-clean at its source HEAD, so enforced from the start.
 [private]

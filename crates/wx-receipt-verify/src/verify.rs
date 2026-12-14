@@ -73,9 +73,11 @@ pub const TSA_REQUIRED_FROM: &str = "2026-11-09T00:00:00.000Z";
 
 /// The pinned errata key (Ed25519, lowercase hex) [`verify`] passes to
 /// [`apply_errata`]: an erratum must be signed by it, not by the receipt key
-/// it excuses. None until the owner mints the key; then set from
-/// `deploy/errata.pub` (spec 030 T005). The CLI's `--errata-pubkey` overrides.
-pub const PINNED_ERRATA_PUBKEY: Option<&str> = None;
+/// it excuses. Minted 2026-12-13 on Josh's word (key id rune-2e07a418) and
+/// kept equal to `deploy/errata.pub` (spec 030 T005). The CLI's
+/// `--errata-pubkey` overrides.
+pub const PINNED_ERRATA_PUBKEY: Option<&str> =
+    Some("eaca8f8e0e011084fc51e031763df07b53f6122f684edf30ae06664deb388f51");
 
 /// Check 11's model-record rule (ADR-006 (d), Q2): from this instant on
 /// (RFC 3339 UTC), a model named by a forecast commit whose decision_time is
@@ -2456,7 +2458,11 @@ pub fn check_venue(a: &Archive, r: &mut Report) {
 /// (Fable r1 L1 on #140). An allowlist, so a code added later is refused
 /// beside `other` until it is listed here. Mirrors tm-crawl's `WX_CODES`
 /// minus its `book_derived` codes, plus the runner's two model codes that list
-/// does not name.
+/// does not name. That is a second copy of tm-crawl's list (Fable r2 L3 on
+/// #140): drift fails closed (a new code is refused beside `other`), and
+/// tm-crawl is not a dependency of this workspace, so no cross-repo test pins
+/// them; wx-run's `every_literal_refusal_code_is_an_agent_own_code` pins the
+/// codes this runner emits. Update both lists together.
 pub const AGENT_OWN_CODES: &[&str] = &[
     "archive",
     "archive_unreadable",
