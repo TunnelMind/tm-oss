@@ -1,31 +1,11 @@
-# OSV-Scanner suppressions for advisories that cannot be fixed without a
-# semver-major dependency change. The override names the exact package and
-# version, not the advisory id, so an unrelated lockfile that pulls the same
-# package is not silently covered. CI additionally fails when any other
-# Cargo.lock holds crypto-bigint, so the suppression cannot spread.
-
-[[PackageOverrides]]
-name = "crypto-bigint"
-version = "0.5.5"
-ecosystem = "crates.io"
-vulnerability.ignore = true
-effectiveUntil = 2027-06-12
-reason = """
-Reviewed 2026-12-12 for RUSTSEC-2026-0387, and only for
-crates/wx-receipt-verify/Cargo.lock (p384 0.13.1 -> elliptic-curve 0.13.8 ->
-crypto-bigint 0.5.5). The fix shipped in crypto-bigint 0.7.6 (advisory
-recommends 0.7.9+), semver-incompatible with elliptic-curve 0.13.x; the only
-upgrade path (p384 0.14 / elliptic-curve 0.14) is a major bump of a
-verify-only dependency and is deliberately not forced here.
-
-Reachability: the advisory is timing variability in operations intended to be
-constant-time *on secret integers*. wx-receipt-verify is an offline verifier:
-p384 is used solely for ECDSA P-384 verification of public TSA token
-signatures (src/tsa.rs, PrehashVerifier), and the binary holds no signing
-keys or other secret integers, so the vulnerable code path is not reachable.
-
-Revisit when p384 0.13.x can resolve crypto-bigint >= 0.7.9, or when
-wx-receipt-verify next changes its crypto dependencies; effectiveUntil forces
-a review by 2027-06-12 at the latest. Any second lockfile with crypto-bigint
-fails CI and must be reviewed on its own.
-"""
+# OSV-Scanner configuration for every lockfile in the repo (osv-scan.yml).
+#
+# No overrides today. The crypto-bigint 0.5.5 override (RUSTSEC-2026-0387,
+# reviewed 2026-12-12) was dropped when crates/wx-receipt-verify moved to
+# p384 0.14 / crypto-bigint 0.7.12 (tm-weather#157, synced here), and the
+# scan is clean without it.
+#
+# A new exception needs its own review: name the exact package and version
+# ([[PackageOverrides]] name/version/ecosystem), never a bare advisory id, say
+# which lockfile it is for and why the code path is unreachable, and set
+# effectiveUntil.
