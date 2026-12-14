@@ -665,4 +665,56 @@ mod tests {
         assert_eq!(utc(b"491231235959Z").unwrap(), 2_524_607_999);
         assert_eq!(utc(b"500101000000Z").unwrap(), -631_152_000);
     }
+
+    /// A pinned P-384 key, as `Cert::parse` would hold it (only the SPKI
+    /// fields matter to `verify_sig`).
+    fn p384_cert(spki_key: &[u8]) -> Cert<'_> {
+        Cert {
+            der: &[],
+            tbs: &[],
+            sig_alg: (KeyKind::Ecdsa, Some(Hash::Sha384)),
+            signature: &[],
+            serial: &[],
+            issuer: &[],
+            subject: &[],
+            not_before: 0,
+            not_after: 0,
+            spki_alg: "1.2.840.10045.2.1".into(),
+            spki_curve: Some("1.3.132.0.34".into()),
+            spki_key,
+            eku: vec![],
+        }
+    }
+
+    /// The SHA-1 refusal on the P-384 path is the only thing that stops a
+    /// 20-byte prehash: the p384 verifier itself takes a short prehash (it
+    /// pads it), so a signature over a SHA-1 digest verifies there. Pinned
+    /// here so the guard cannot be dropped silently (tm-weather#157 low).
+    #[test]
+    fn p384_refuses_a_sha1_prehash_that_the_curve_would_accept() {
+        use p384::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
+        let sk = p384::ecdsa::SigningKey::from_slice(&[7u8; 48]).unwrap();
+        let vk = p384::ecdsa::VerifyingKey::from(&sk);
+        let point = vk.to_sec1_point(false);
+        let cert = p384_cert(point.as_bytes());
+        let msg = b"signed attributes";
+
+        // SHA-1: the curve alone accepts it; verify_sig refuses before that.
+        let sha1 = Hash::Sha1.digest(msg);
+        assert_eq!(sha1.len(), 20);
+        let s1: p384::ecdsa::Signature = sk.sign_prehash(&sha1).unwrap();
+        assert!(
+            vk.verify_prehash(&sha1, &s1).is_ok(),
+            "p384 takes a short prehash"
+        );
+        let der1 = s1.to_der();
+        let err = verify_sig(&cert, KeyKind::Ecdsa, Hash::Sha1, msg, der1.as_bytes()).unwrap_err();
+        assert_eq!(err.to_string(), "ECDSA with SHA-1 is not supported");
+
+        // The same key and message under SHA-384 and SHA-512 verify.
+        for h in [Hash::Sha384, Hash::Sha512] {
+            let s: p384::ecdsa::Signature = sk.sign_prehash(&h.digest(msg)).unwrap();
+            verify_sig(&cert, KeyKind::Ecdsa, h, msg, s.to_der().as_bytes()).unwrap();
+        }
+    }
 }
