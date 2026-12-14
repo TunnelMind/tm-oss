@@ -6,7 +6,7 @@ share, so a receipt made by any of them verifies the same way everywhere.
 
 - `receipt_v1` builds and verifies Receipt v1 envelopes; `receipt_v1::conformance` replays the published test vectors.
 - `signing` wraps Ed25519 (ring) keys; `receipt` holds ADR-001 receipts; `manifest` validates ADR-002 manifests.
-- JavaScript verifier for the same formats: [receipt-verify](https://github.com/TunnelMind/receipt-verify).
+- JavaScript verifier for the same formats: [receipt-verify](https://github.com/TunnelMind/tm-oss/tree/main/packages/receipt-verify).
 
 Split out of TunnelMind's private Rune repository (history kept) so anyone can build and check the receipt code.
 The Rune OS and its mesh stay closed; the record format is public, like the data it attests.
@@ -42,7 +42,7 @@ and keeps receipts:
 rune-record = { git = "https://github.com/TunnelMind/rune-record", rev = "<sha>", default-features = false }
 ```
 
-Test vectors: `tests/vectors/jcs.json` is vendored from [receipt-verify](https://github.com/TunnelMind/receipt-verify),
+Test vectors: `tests/vectors/jcs.json` is vendored from [receipt-verify](https://github.com/TunnelMind/tm-oss/tree/main/packages/receipt-verify),
 the JavaScript verifier. Change it in receipt-verify first, then re-vendor everywhere. `tests/jcs_vectors.rs` pins the
 file's sha256 (`81a79410…8cdd`), so a drifted copy fails before any vector runs. The JS interop tests in
 `src/receipt_v1/conformance.rs` skip with a notice when node or a built sibling `~/receipt-verify` (`dist/index.js`) is
