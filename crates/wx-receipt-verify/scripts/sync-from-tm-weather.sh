@@ -14,7 +14,7 @@
 #   fetches or writes there) of the subtree <commit>:$TM_WEATHER_PATH, copies every
 #   archived file over this tree and deletes previously mirrored files the
 #   archive no longer has. It refuses an archive that contains a path this repo
-#   owns: target/, specs/, this script, TM_WEATHER_SYNC. TM_WEATHER_SYNC
+#   owns: target/, specs/, this script, TM_WEATHER_SYNC, ARCHITECTURE.md. TM_WEATHER_SYNC
 #   records the tm-weather sha and a sha256 of every mirrored file.
 #
 # --check  fails if TM_WEATHER_SYNC is missing, any mirrored file was edited, or
@@ -39,7 +39,8 @@ cd "$(dirname "$0")/.."
 die() { echo "sync-from-tm-weather: $*" >&2; exit 1; }
 # Paths this folder owns, never mirrored. target* covers any build dir, e.g. the
 # crew loop's target-verify/. (.git stays listed: harmless in a subfolder.)
-OWNED='^(\.git|target[^/]*|specs)(/|$)|^(scripts/sync-from-tm-weather\.sh|TM_WEATHER_SYNC)$'
+# ARCHITECTURE.md is tm-oss's own page about this mirror, so it is never synced.
+OWNED='^(\.git|target[^/]*|specs)(/|$)|^(scripts/sync-from-tm-weather\.sh|TM_WEATHER_SYNC|ARCHITECTURE\.md)$'
 # The mirrored set comes from git (tracked + untracked-not-ignored), not from
 # walking the tree, so stray build dirs and editor files are never recorded.
 # ponytail: assumes plain sha256sum lines (no \ or newline in names) and that tm-oss's .gitignore matches no crate file.
