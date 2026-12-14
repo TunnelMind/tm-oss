@@ -351,12 +351,18 @@ mod tests {
             sequence: (MAX as u64) + 1,
             ..Default::default()
         };
-        assert!(signed(&s, json!({}), opts).is_err(), "sequence is signed too");
+        assert!(
+            signed(&s, json!({}), opts).is_err(),
+            "sequence is signed too"
+        );
         let opts = Options {
             extensions: Some(json!({"n": 2.5})),
             ..Default::default()
         };
-        assert!(signed(&s, json!({}), opts).is_err(), "extensions are signed too");
+        assert!(
+            signed(&s, json!({}), opts).is_err(),
+            "extensions are signed too"
+        );
     }
 
     /// Every malformed envelope a verifier can meet is an `Err` naming the

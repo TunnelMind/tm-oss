@@ -128,7 +128,7 @@ pub fn manifest_hash(file: &str) -> String {
 /// Err = build/wake-fatal. Ok((manifest, warnings)) otherwise.
 pub fn load(file: &str) -> Result<(Manifest, Vec<String>)> {
     // Rule 1 (warnings half): unknown top-level sections are forward-compat warnings.
-    let raw: toml::Value = file.parse().context("manifest is not valid TOML")?;
+    let raw: toml::Value = toml::from_str(file).context("manifest is not valid TOML")?;
     let mut warnings = Vec::new();
     if let Some(t) = raw.as_table() {
         for k in t.keys() {
@@ -258,7 +258,10 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n")
             + "\n";
-        let want = format!("manifest_hash = \"sha256:{}\"", sha256_hex(emptied.as_bytes()));
+        let want = format!(
+            "manifest_hash = \"sha256:{}\"",
+            sha256_hex(emptied.as_bytes())
+        );
         assert!(once.lines().any(|l| l == want), "{want}");
         // Only a line-anchored key is rewritten: an indented or commented
         // lookalike is literal bytes and counts toward the hash.
@@ -269,7 +272,12 @@ mod tests {
     /// A key-file-shaped or binary file is "not valid TOML", never a panic.
     #[test]
     fn garbage_is_an_error() {
-        for bad in ["", "\u{0}\u{ff}", "[identity\nname = ", "[identity]\nname = 1\n"] {
+        for bad in [
+            "",
+            "\u{0}\u{ff}",
+            "[identity\nname = ",
+            "[identity]\nname = 1\n",
+        ] {
             assert!(load(bad).is_err(), "{bad:?}");
         }
     }
