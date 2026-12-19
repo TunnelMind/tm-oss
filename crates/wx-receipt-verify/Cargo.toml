@@ -48,7 +48,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # RFC 8785 JCS for receipt_v1 verification (src/receipt.rs), the same crate
 # and major rune-record canonicalises with.
-serde_json_canonicalizer = "0.3"
+serde_json_canonicalizer = "0.4"
 
 [dev-dependencies]
 tempfile = "3"
